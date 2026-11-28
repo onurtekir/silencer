@@ -1,1 +1,16 @@
-{"name":"silencer","version":"0.1.0","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev"},"devDependencies":{"wrangler":"^4.0.0"}}
+{
+  "name": "silencer",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "check": "node --check src/worker.js && node --check src/push.js && node --check public/app.js && node --check public/calculator.js && node --check public/i18n.js && node --check public/sw.js",
+    "test": "node --test test/calculator.test.js",
+    "test:integration": "node --test test/messaging.integration.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

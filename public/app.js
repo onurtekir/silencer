@@ -1,8 +1,453 @@
-const app=document.querySelector('#app');let expr='',result='0',history=[],memory=0,deg=true,screen='calc',empty=false,messages=[],entry='0+0',decoy='0+1';const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function calc(s){let t=s.replaceAll('×','*').replaceAll('÷','/').replaceAll('−','-').replaceAll('^','**').replaceAll('π',String(Math.PI)).replaceAll('%','/100');if(!/^[0-9eE.+*/() -]+$/.test(t))throw Error();let n=Function('return ('+t+')')();if(!Number.isFinite(n))throw Error();return +n.toPrecision(12)}
-function key(k){try{if(k==='AC'){expr='';result='0'}else if(k==='⌫')expr=expr.slice(0,-1);else if(k==='='){if(expr===entry||expr===decoy){empty=expr===decoy;screen='inbox';expr='';result='0'}else{let n=calc(expr||result);history.unshift(expr+' = '+n);expr=result=String(n)}}else if(k==='DEG'||k==='RAD')deg=!deg;else if(k==='MC')memory=0;else if(k==='MR')expr+=memory;else if(k==='M+'||k==='M−')memory+=(k==='M+'?1:-1)*calc(expr||result);else if(['sin','cos','tan','log','ln','√','x²','1/x','±','x!'].includes(k)){let x=calc(expr||result),a=deg?x*Math.PI/180:x;let f={'sin':()=>Math.sin(a),'cos':()=>Math.cos(a),'tan':()=>Math.tan(a),'log':()=>Math.log10(x),'ln':()=>Math.log(x),'√':()=>Math.sqrt(x),'x²':()=>x*x,'1/x':()=>1/x,'±':()=>-x,'x!':()=>{if(x<0||x>170||x%1)throw Error();let n=1;for(let i=2;i<=x;i++)n*=i;return n}};let n=f[k]();if(!Number.isFinite(n))throw Error();expr=result=String(+n.toPrecision(12))}else expr+=k==='e'?String(Math.E):k}catch{expr='';result='Hata'}render()}
-const buttons=(keys)=>keys.map(k=>`<button data-key="${esc(k)}" class="${k==='='?'eq':'+−×÷'.includes(k)?'op':''}">${esc(k)}</button>`).join('');const head=(title,back,extra='')=>`<header><button data-go="${back}">‹</button><strong>${title}</strong>${extra}</header>`;
-function render(){if(screen==='calc')app.innerHTML=`<header><div><strong>Calc Pro</strong><br><small>Bilimsel hesap makinesi</small></div><button data-go="history">Geçmiş</button></header><small>${deg?'DEG':'RAD'} ${memory?' • M':''}</small><div id="display">${esc(expr||result)}</div><div class="keys">${buttons(['MC','MR','M+','M−'])}</div><div class="keys science">${buttons([deg?'DEG':'RAD','(',')','%','x!','sin','cos','tan','log','ln','√','x²','^','π','e','1/x'])}</div><div class="keys main">${buttons(['AC','±','⌫','÷','7','8','9','×','4','5','6','−','1','2','3','+','00','0','.','='])}</div>`;else if(screen==='history')app.innerHTML=head('İşlem geçmişi','calc','<button id="clear">Temizle</button>')+history.map(x=>`<p>${esc(x)}</p>`).join('');else if(screen==='inbox')app.innerHTML=head('Sohbetler','calc',empty?'':'<button data-go="settings">⚙</button>')+(empty?'<p>Henüz sohbet yok.</p>':'<button data-go="chat">Demo kişi · Sohbeti aç</button><p><small>Yerel simülasyon</small></p>');else if(screen==='chat'){app.innerHTML=head('Demo kişi','inbox','<button data-go="calc">Çıkış</button>')+`<div id="messages"><div class="bubble">Merhaba! Nasılsın?</div>${messages.map(m=>`<div class="bubble ${m.mine?'mine':''}">${esc(m.text)}</div>`).join('')}</div><form id="send"><input name="message" placeholder="Mesaj yaz…" autocomplete="off" required><button>➤</button></form>`;let b=document.querySelector('#messages');b.scrollTop=b.scrollHeight}else app.innerHTML=head('Ayarlar','inbox')+`<form id="settings" class="settings"><label>Giriş kodu</label><input name="entry" value="${esc(entry)}=" required><label>Boş ekran kodu</label><input name="decoy" value="${esc(decoy)}=" required><button>Kaydet</button><small id="status"></small></form><p><small>Demo: gerçek bağlantı ve şifreleme yok. Kodlar ve mesajlar oturumluk.</small></p>`}
-app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.key)key(b.dataset.key);else if(b.dataset.go){screen=b.dataset.go;render()}else if(b.id==='clear'){history=[];render()}});app.addEventListener('submit',e=>{e.preventDefault();let f=new FormData(e.target);if(e.target.id==='settings'){let a=f.get('entry').trim().replace(/=$/,''),b=f.get('decoy').trim().replace(/=$/,'');if(!a||!b||a===b||![a,b].every(x=>/^[0-9+−×÷.()%^-]+$/.test(x))){document.querySelector('#status').textContent='Farklı ve geçerli kodlar gir.';return}entry=a;decoy=b;document.querySelector('#status').textContent='Kaydedildi.'}else{let t=f.get('message').trim();if(!t)return;messages.push({mine:true,text:t});render();setTimeout(()=>{let r=['Tamamdır!','Anladım 😊','Birazdan yazarım.','Bence de.','Gerçekten mi?'];messages.push({mine:false,text:r[Math.floor(Math.random()*r.length)]});if(screen==='chat')render()},900)}});render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(console.error);
+import { calculate } from './calculator.js';
+import { translations } from './i18n.js';
 
-function syncViewport(){const v=window.visualViewport;app.style.setProperty('--app-height',Math.round(v?v.height:window.innerHeight)+'px');if(document.activeElement?.closest('#send')){const b=document.querySelector('#messages');if(b)b.scrollTop=b.scrollHeight;}}window.addEventListener('resize',syncViewport);window.visualViewport?.addEventListener('resize',syncViewport);syncViewport();
+const app = document.querySelector('#app');
+const defaults = { entry:'0+0', decoy:'0+1', lang: navigator.language.startsWith('tr') ? 'tr' : 'en' };
+let preferences = { ...defaults };
+try { Object.assign(preferences, JSON.parse(localStorage.getItem('calc-pro-preferences'))); } catch {}
+const t = key => (translations[preferences.lang] || translations.en)[key] || translations.en.server;
+const esc = value => String(value).replace(/[&<>"']/g, c => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+}[c]));
+const namePattern = '[A-Za-z0-9_.\\-]{3,32}';
+let screen = 'calc', view = 0, account = null, selected = null, contacts = null;
+let expression = '', result = '0', history = [], memory = 0, degrees = true;
+let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
+let busy = false, pendingSend = null, registration, authMode = 'login';
+
+const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
+const action = (name, label, id = '') =>
+  `<button type="button" data-action="${name}" data-id="${esc(id)}">${t(label)}</button>`;
+const chatButton = peer => `<button type="button" data-action="chat" data-id="${esc(peer.id)}">${esc(peer.username)}</button>`;
+const header = (title, back, extra = '') =>
+  `<header><button type="button" data-go="${back}" aria-label="${t('back')}">‹</button><strong>${esc(title)}</strong>${extra}</header>`;
+const field = (key, name, attrs = '') =>
+  `<label>${t(key)}<input name="${name}" required ${attrs}></label>`;
+const status = () => '<p id="status" role="status"></p>';
+const rows = (entries, renderRow, fallback = 'none') =>
+  entries.length ? entries.map(renderRow).join('') : `<p><small>${t(fallback)}</small></p>`;
+
+async function api(path, data) {
+  let response;
+  try {
+    response = await fetch('/api/' + path, {
+      cache: 'no-store',
+      ...(data === undefined ? {} : {
+        method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(data)
+      })
+    });
+  } catch { throw new Error('network'); }
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(value.error || 'server');
+  return value;
+}
+
+function note(key) {
+  const target = document.querySelector('#status');
+  if (target) target.textContent = key ? t(key) : '';
+}
+
+function savePreferences(next) {
+  localStorage.setItem('calc-pro-preferences', JSON.stringify(next));
+  preferences = next;
+}
+
+function press(key) {
+  try {
+    if (key === 'AC') { expression = ''; result = '0'; }
+    else if (key === '⌫') expression = expression.slice(0, -1);
+    else if (key === '=') {
+      if (expression === preferences.entry || expression === preferences.decoy) {
+        const destination = expression === preferences.decoy ? 'decoy' : 'inbox';
+        expression = ''; result = '0';
+        navigate(destination);
+        return;
+      }
+      const input = expression || result;
+      const value = calculate(input);
+      history.unshift(input + ' = ' + value);
+      if (history.length > 100) history.pop();
+      expression = result = String(value);
+    } else if (key === 'DEG' || key === 'RAD') degrees = !degrees;
+    else if (key === 'MC') memory = 0;
+    else if (key === 'MR') expression += String(memory);
+    else if (key === 'M+' || key === 'M−') memory += (key === 'M+' ? 1 : -1) * calculate(expression || result);
+    else if (['sin','cos','tan','log','ln','√','x²','1/x','±','x!'].includes(key)) {
+      const x = calculate(expression || result);
+      const angle = degrees ? x * Math.PI / 180 : x;
+      const functions = {
+        sin: () => Math.sin(angle), cos: () => Math.cos(angle), tan: () => Math.tan(angle),
+        log: () => Math.log10(x), ln: () => Math.log(x), '√': () => Math.sqrt(x),
+        'x²': () => x * x, '1/x': () => 1 / x, '±': () => -x,
+        'x!': () => {
+          if (!Number.isInteger(x) || x < 0 || x > 170) throw new Error('factorial');
+          let value = 1;
+          for (let factor = 2; factor <= x; factor++) value *= factor;
+          return value;
+        }
+      };
+      const value = functions[key]();
+      if (!Number.isFinite(value)) throw new Error('result');
+      expression = result = String(+value.toPrecision(12));
+    } else if (expression.length < 240) expression += key === 'e' ? String(Math.E) : key;
+  } catch { expression = ''; result = 'error'; }
+  render();
+}
+
+const keys = values => values.map(key =>
+  `<button data-key="${esc(key)}" class="${key === '=' ? 'eq' : '+−×÷'.includes(key) ? 'op' : ''}">${esc(key)}</button>`).join('');
+
+function drawContacts() {
+  const panel = document.querySelector('#contacts');
+  if (!panel || !contacts) return;
+  panel.innerHTML = `<h2>${t('contacts')}</h2>${rows(contacts.connections, peer =>
+    `<div class="contact">${chatButton(peer)}
+      ${action('remove','remove',peer.id)}${action('block','block',peer.id)}</div>`, 'empty')}
+    <h2>${t('requests')}</h2>${rows(contacts.requests, request =>
+      `<div class="contact"><strong>${esc(request.username)}</strong>
+        ${request.incoming ? action('accept','accept',request.id) + action('reject','reject',request.id) +
+          action('block','block',request.peer) : '<small>' + t('pending') + '</small>' + action('cancel','cancel',request.id)}</div>`)}
+    <h2>${t('blocked')}</h2>${rows(contacts.blocked, peer =>
+      `<div class="contact"><strong>${esc(peer.username)}</strong>${action('unblock','unblock',peer.id)}</div>`)}`;
+}
+
+function drawMessages(scrollBottom = false) {
+  const panel = document.querySelector('#messages');
+  if (!panel) return;
+  const bottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+  const oldHeight = panel.scrollHeight;
+  const oldTop = panel.scrollTop;
+  panel.innerHTML = items.map(message =>
+    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${esc(message.text)}</div>`).join('');
+  const earlier = document.querySelector('[data-action="older"]');
+  earlier.hidden = !hasOlder;
+  panel.scrollTop = scrollBottom || bottom ? panel.scrollHeight : oldTop +
+    (panel.dataset.prepend === 'true' ? panel.scrollHeight - oldHeight : 0);
+  delete panel.dataset.prepend;
+}
+
+function render() {
+  document.documentElement.lang = preferences.lang;
+  if (screen === 'calc') {
+    app.innerHTML = `<header><div class="brand"><img src="/calc-icon-192.png" width="36" height="36" alt="">
+      <div><strong>Calc Pro</strong><br><small>${t('scientific')}</small></div></div>
+      <div class="toolbar">${action('language', 'language')}${goButton('history','history')}</div></header>
+      <small>${degrees ? 'DEG' : 'RAD'}${memory ? ' · M' : ''}</small>
+      <div id="display" role="status">${esc(expression || (result === 'error' ? t('calculation') : result))}</div>
+      <div class="keys">${keys(['MC','MR','M+','M−'])}</div>
+      <div class="keys science">${keys([degrees ? 'DEG' : 'RAD','(',')','%','x!','sin','cos','tan','log','ln','√','x²','^','π','e','1/x'])}</div>
+      <div class="keys main">${keys(['AC','±','⌫','÷','7','8','9','×','4','5','6','−','1','2','3','+','00','0','.','='])}</div>`;
+    if (update) app.querySelector('.toolbar').insertAdjacentHTML('afterbegin', action('reload','reload'));
+  } else if (screen === 'history') {
+    app.innerHTML = header(t('history'),'calc',action('clear','clear')) + history.map(value => `<p>${esc(value)}</p>`).join('');
+  } else if (screen === 'decoy') {
+    app.innerHTML = header(t('inbox'),'calc') + '<p>' + t('empty') + '</p>';
+  } else if (screen === 'inbox' && !account) {
+    app.innerHTML = header(t('inbox'),'calc') + `<p>${t('loading')}</p>` + status();
+  } else if (screen === 'auth') {
+    const change = authMode === 'login' ? 'register' : 'login';
+    app.innerHTML = header(t(authMode),'calc') + `<form id="auth" class="settings">
+      ${field('username','username',`pattern="${namePattern}" minlength="3" maxlength="32" autocomplete="username" autocapitalize="none"`)}
+      ${field('password','password',`type="password" minlength="12" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
+      <button>${t(authMode)}</button></form>${action(change,change)}${goButton('settings','settings')}${status()}`;
+  } else if (screen === 'inbox') {
+    app.innerHTML = header(t('inbox'),'calc',goButton('settings','settings')) + `<form id="invite" class="settings">
+      ${field('username','username',`pattern="${namePattern}" maxlength="32" autocapitalize="none"`)}
+      <button>${t('invite')}</button></form><section id="contacts"></section>${status()}`;
+    drawContacts();
+  } else if (screen === 'chat') {
+    app.innerHTML = header(selected.username,'inbox',goButton('calc','exit')) + action('older','older') +
+      `<div id="messages" role="log" aria-live="polite"></div><form id="send">
+        <input name="text" aria-label="${t('write')}" placeholder="${t('write')}" autocomplete="off" maxlength="4000" required>
+        <button>${t('send')}</button></form>${status()}`;
+    drawMessages(true);
+  } else if (screen === 'settings') {
+    app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + `<form id="codes" class="settings">
+      ${field('entry','entry',`maxlength="49" value="${esc(preferences.entry)}="`)}
+      ${field('decoy','decoy',`maxlength="49" value="${esc(preferences.decoy)}="`)}
+      <label for="language-select">${t('language')}</label><select id="language-select" name="lang"><option value="tr">Türkçe</option><option value="en">English</option></select>
+      <button>${t('save')}</button></form>${account ? `<form id="rename" class="settings">
+        ${field('username','username',`pattern="${namePattern}" maxlength="32" value="${esc(account.username)}"`)}
+        <button>${t('save')}</button></form><h2>${t('notifications')}</h2><div id="push"></div>
+        ${action('logout','logout')}` : ''}${status()}`;
+    document.querySelector('select').value = preferences.lang;
+    drawPush();
+  }
+}
+
+function drawPush() {
+  const panel = document.querySelector('#push');
+  if (!panel) return;
+  if (!push) panel.textContent = t('loading');
+  else if (!push.publicKey && !push.enabled) panel.textContent = t('push_config');
+  else if (!push.enabled && (!('PushManager' in window) || !('Notification' in window))) panel.textContent = t('push_unavailable');
+  else panel.innerHTML = push.enabled ? action('disable','disable') : action('enable','enable');
+}
+
+function forgetSession() {
+  account = contacts = selected = push = pendingSend = null;
+  items = [];
+}
+
+async function navigate(destination) {
+  const stamp = ++view;
+  clearTimeout(pollingTimer);
+  if (destination === 'calc' || destination === 'decoy') forgetSession();
+  screen = destination;
+  render();
+  if (destination === 'calc' && update) { location.reload(); return; }
+  try {
+    if (destination === 'inbox' && !account) {
+      const user = await api('me');
+      if (stamp !== view) return;
+      account = user;
+      render();
+    }
+    if (destination === 'settings' && account) {
+      const state = await api('push');
+      if (stamp !== view) return;
+      push = state;
+      drawPush();
+    }
+    await refresh(stamp);
+  } catch (failure) {
+    if (stamp !== view) return;
+    if (failure.message === 'auth') {
+      const showNotice = Boolean(account);
+      forgetSession();
+      navigate('auth');
+      if (showNotice) note('auth');
+    } else {
+      note(failure.message);
+      schedule();
+    }
+  }
+}
+
+function schedule() {
+  clearTimeout(pollingTimer);
+  if ((screen === 'chat' || screen === 'inbox') && !document.hidden) {
+    pollingTimer = setTimeout(() => {
+      const stamp = view;
+      refresh(stamp).catch(failure => {
+        if (stamp !== view) return;
+        if (failure.message === 'auth' || failure.message === 'not_found' && screen === 'chat' || !account) {
+          navigate('inbox');
+        } else { note(failure.message); schedule(); }
+      });
+    }, screen === 'chat' ? 2000 : 5000);
+  }
+}
+
+async function refresh(stamp = view) {
+  if (polling || document.hidden || stamp !== view) { schedule(); return; }
+  polling = true;
+  try {
+    if (screen === 'inbox' && account) {
+      const data = await api('connections');
+      if (stamp !== view) return;
+      if (JSON.stringify(data) !== JSON.stringify(contacts)) {
+        contacts = data;
+        drawContacts();
+      }
+    } else if (screen === 'chat') {
+      const latest = items.at(-1)?.cursor;
+      const suffix = latest ? '&after=' + latest : '';
+      const page = await api('messages?conversation=' + encodeURIComponent(selected.conversation) + suffix);
+      if (stamp !== view) return;
+      if (!latest) hasOlder = page.more;
+      if (page.messages.length) {
+        items = [...items, ...page.messages];
+        drawMessages(!latest);
+      }
+      if (latest && page.more) {
+        clearTimeout(pollingTimer);
+        pollingTimer = setTimeout(() => refresh(stamp).catch(() => schedule()), 0);
+        return;
+      }
+    }
+    if (stamp === view) schedule();
+  } finally {
+    polling = false;
+    if (stamp !== view) schedule();
+  }
+}
+
+async function setPush(enabled) {
+  if (!enabled) {
+    await api('push', { enabled:false });
+    const worker = await registration;
+    const subscription = await worker?.pushManager?.getSubscription();
+    await subscription?.unsubscribe().catch(() => {});
+    return;
+  }
+  if (!push?.publicKey) throw new Error('push_config');
+  if (await Notification.requestPermission() !== 'granted') throw new Error('push_permission');
+  const worker = await registration;
+  if (!worker?.pushManager) throw new Error('push_unavailable');
+  const decode = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
+  let subscription = await worker.pushManager.getSubscription();
+  const key = decode(push.publicKey);
+  if (subscription && String(new Uint8Array(subscription.options.applicationServerKey)) !== String(key)) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  const installed = subscription ?? await worker.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:key });
+  try {
+    await api('push', { enabled:true, subscription:installed.toJSON() });
+  } catch (failure) {
+    if (!subscription) await installed.unsubscribe().catch(() => {});
+    throw failure;
+  }
+}
+
+async function perform(operation, element) {
+  if (busy) return;
+  busy = true;
+  const stamp = view;
+  if (element) element.disabled = true;
+  note('');
+  try { await operation(stamp); }
+  catch (failure) {
+    if (stamp === view) {
+      if (failure.message === 'auth') {
+        forgetSession();
+        navigate('auth');
+      }
+      note(failure.message);
+    }
+  } finally {
+    busy = false;
+    if (element) element.disabled = false;
+  }
+}
+
+app.addEventListener('click', event => {
+  const button = event.target.closest('button[type="button"], button[data-key]');
+  if (!button) return;
+  if (button.dataset.key) { press(button.dataset.key); return; }
+  if (button.dataset.go) { navigate(button.dataset.go); return; }
+  const { action: command, id } = button.dataset;
+  if (command === 'reload') { location.reload(); return; }
+  if (command === 'language') {
+    savePreferences({ ...preferences, lang: preferences.lang === 'tr' ? 'en' : 'tr' });
+    render();
+    return;
+  }
+  if (command === 'clear') { history = []; render(); return; }
+  if (command === 'register' || command === 'login') { authMode = command; render(); return; }
+  if (command === 'chat') {
+    selected = contacts.connections.find(peer => peer.id === id);
+    if (!selected) return;
+    items = []; hasOlder = false; pendingSend = null;
+    navigate('chat');
+    return;
+  }
+  perform(async stamp => {
+    if (command === 'logout') {
+      await api('logout', {});
+      if (stamp !== view) return;
+      forgetSession();
+      navigate('calc');
+    } else if (command === 'older') {
+      if (!items.length) return;
+      const page = await api('messages?conversation=' + encodeURIComponent(selected.conversation) + '&before=' + items[0].cursor);
+      if (stamp !== view) return;
+      items = [...page.messages, ...items];
+      hasOlder = page.more;
+      document.querySelector('#messages').dataset.prepend = 'true';
+      drawMessages();
+    } else if (command === 'enable' || command === 'disable') {
+      await setPush(command === 'enable');
+      if (stamp !== view) return;
+      push.enabled = command === 'enable';
+      drawPush();
+      note('saved');
+    } else {
+      const respond = command === 'accept' || command === 'reject';
+      await api(respond ? 'respond' : command, respond ? { id, accept:command === 'accept' } : { id });
+      await refresh(stamp);
+    }
+  }, button);
+});
+
+app.addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  const fields = Object.fromEntries(new FormData(form));
+  perform(async stamp => {
+    if (form.id === 'codes') {
+      const normalize = value => value.trim().replace(/=$/,'').replaceAll('*','×').replaceAll('/','÷').replaceAll('-','−');
+      const entry = normalize(fields.entry), decoy = normalize(fields.decoy);
+      if (entry === decoy || ![entry,decoy].every(code => /^[0-9+−×÷.()%π^]{1,48}$/.test(code))) {
+        throw new Error('codes');
+      }
+      try { calculate(entry); calculate(decoy); } catch { throw new Error('codes'); }
+      savePreferences({ entry, decoy, lang:fields.lang });
+      render();
+      note('saved');
+    } else if (form.id === 'auth') {
+      const user = await api(authMode, fields);
+      if (stamp !== view) return;
+      account = user;
+      navigate('inbox');
+    } else if (form.id === 'invite') {
+      await api('request', fields);
+      if (stamp !== view) return;
+      form.reset();
+      await refresh(stamp);
+    } else if (form.id === 'rename') {
+      const user = await api('rename', fields);
+      if (stamp !== view) return;
+      account.username = user.username;
+      note('saved');
+    } else if (form.id === 'send') {
+      const text = fields.text.trim();
+      if (!text) return;
+      const conversation = selected.conversation;
+      if (pendingSend?.text !== text) pendingSend = { conversation, text, id:crypto.randomUUID() };
+      await api('messages', pendingSend);
+      if (stamp !== view) return;
+      pendingSend = null;
+      if (form.elements.text.value.trim() === text) form.reset();
+      await refresh(stamp);
+    }
+  }, form.querySelector('button'));
+});
+
+const keyboardKeys = { Enter:'=', Escape:'AC', Backspace:'⌫', '*':'×', '/':'÷', '-':'−' };
+document.addEventListener('keydown', event => {
+  if (screen !== 'calc' || event.target.closest('input,select') || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === 'Enter' && event.target.closest('button')) return;
+  const key = keyboardKeys[event.key] || (/^[0-9.()+%^=]$/.test(event.key) && event.key);
+  if (key) { event.preventDefault(); press(key); }
+});
+
+function syncViewport() {
+  app.style.setProperty('--app-height', Math.round(window.visualViewport?.height ?? window.innerHeight) + 'px');
+}
+window.addEventListener('resize', syncViewport);
+window.visualViewport?.addEventListener('resize', syncViewport);
+window.addEventListener('pageshow', event => { if (event.persisted) navigate('calc'); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearTimeout(pollingTimer);
+    if (!busy && screen !== 'calc' && screen !== 'history') navigate('calc');
+  } else {
+    registration?.then(worker => worker?.update()).catch(() => {});
+    schedule();
+  }
+});
+render();
+syncViewport();
+document.querySelector('#startup')?.remove();
+if ('serviceWorker' in navigator) {
+  let alreadyControlled = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!alreadyControlled) { alreadyControlled = true; return; }
+    if (screen === 'calc' && !expression) location.reload();
+    else update = true;
+  });
+  registration = navigator.serviceWorker.register('/sw.js', { updateViaCache:'none' })
+    .then(() => navigator.serviceWorker.ready).catch(() => null);
+}

@@ -41,3 +41,19 @@ CREATE INDEX IF NOT EXISTS idx_members_user ON conversation_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id);
 CREATE INDEX IF NOT EXISTS idx_push_device ON push_subscriptions(device_id);
 CREATE INDEX IF NOT EXISTS idx_requests_receiver ON connection_requests(receiver_id,status);
+
+-- Additive v0.2.0 schema. Reapplying preserves production data.
+CREATE TABLE IF NOT EXISTS rate_limits (
+ key TEXT PRIMARY KEY, expires INTEGER NOT NULL, hits INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_expires ON rate_limits(expires);
+
+-- Create chat membership for approved connections from the previous API.
+INSERT OR IGNORE INTO conversations(id)
+ SELECT min(user_id,connected_user_id)||':'||max(user_id,connected_user_id) FROM connections;
+INSERT OR IGNORE INTO conversation_members(conversation_id,user_id)
+ SELECT converse.id,c.user_id FROM connections c JOIN conversations converse
+ ON converse.id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id);
+INSERT OR IGNORE INTO conversation_members(conversation_id,user_id)
+ SELECT converse.id,c.connected_user_id FROM connections c JOIN conversations converse
+ ON converse.id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id);
