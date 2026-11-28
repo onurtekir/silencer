@@ -1,1 +1,19 @@
 *{box-sizing:border-box}body{margin:0;background:#11151c;color:#eef2f7;font:16px system-ui}main{max-width:480px;margin:auto;padding:16px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}button,input{font:inherit;border:0;border-radius:12px;padding:12px;color:inherit;background:#252d39}button{cursor:pointer;min-height:44px}button:active{opacity:.6}small{color:#9aacc1}#display{text-align:right;font-size:38px;min-height:100px;overflow-wrap:anywhere;padding:18px 0}.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}.science{grid-template-columns:repeat(5,1fr)}.science button{font-size:13px}.main button{font-size:22px;min-height:55px}.eq{background:#407ef0}.op{color:#8bcaff}.bubble{background:#283340;padding:12px;border-radius:14px;margin:8px 0;max-width:85%;overflow-wrap:anywhere}.mine{background:#245b50;margin-left:auto}#messages{min-height:300px;max-height:55vh;overflow:auto}form{display:flex;gap:8px}input{width:100%;min-width:0}label{display:block;margin:16px 0 6px}.settings{display:grid;gap:8px}p{line-height:1.5}
+
+/* v0.1.1: viewport layout */
+html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+#app{width:100%;height:100vh;height:100dvh;height:var(--app-height,100dvh);display:flex;flex-direction:column;overflow:hidden;padding:clamp(8px,2.5vw,16px);padding-top:max(8px,env(safe-area-inset-top));padding-bottom:max(8px,env(safe-area-inset-bottom));gap:6px}
+#app header{flex:none;margin:0 0 4px;min-height:36px}
+#app:has(#display) header button{min-height:32px;padding:6px 10px}
+#app:has(#display)>small{flex:none}
+#display{flex:1 1 0;min-height:0;overflow:auto;padding:4px 0;display:flex;align-items:flex-end;justify-content:flex-end;font-size:clamp(24px,6vh,38px)}
+#app:has(#display) .keys{flex:1 1 0;min-height:0;margin:0;gap:clamp(3px,1vh,8px);grid-auto-rows:minmax(0,1fr)}
+#app:has(#display) .science{flex:3 1 0}
+#app:has(#display) .main{flex:5 1 0}
+#app:has(#display) .keys button{min-height:0;min-width:0;padding:0 2px;border-radius:clamp(5px,1.5vh,12px);font-size:clamp(11px,2.2vh,16px)}
+#app:has(#display) .main button{font-size:clamp(15px,3.2vh,24px)}
+#messages{flex:1 1 0;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}
+#send{flex:none;margin-top:auto;align-items:center;padding-top:6px}
+#send input{font-size:16px}
+#send button{flex:none}
+#app:not(:has(#display)):not(:has(#messages)){overflow-y:auto}
