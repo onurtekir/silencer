@@ -1,0 +1,43 @@
+CREATE TABLE IF NOT EXISTS users (
+ id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ password_hash TEXT NOT NULL, public_key TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_username_nocase ON users(username COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS devices (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+ token_hash TEXT NOT NULL UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ last_seen TEXT, revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS connection_requests (
+ id TEXT PRIMARY KEY, sender_id TEXT NOT NULL REFERENCES users(id),
+ receiver_id TEXT NOT NULL REFERENCES users(id),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected','cancelled')),
+ created_at TEXT DEFAULT CURRENT_TIMESTAMP, responded_at TEXT, CHECK(sender_id <> receiver_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_request ON connection_requests(min(sender_id,receiver_id),max(sender_id,receiver_id)) WHERE status='pending';
+CREATE TABLE IF NOT EXISTS connections (
+ user_id TEXT NOT NULL REFERENCES users(id), connected_user_id TEXT NOT NULL REFERENCES users(id),
+ created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id,connected_user_id), CHECK(user_id <> connected_user_id)
+);
+CREATE TABLE IF NOT EXISTS blocked_users (
+ user_id TEXT NOT NULL REFERENCES users(id), blocked_user_id TEXT NOT NULL REFERENCES users(id),
+ created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id,blocked_user_id), CHECK(user_id <> blocked_user_id)
+);
+CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS conversation_members (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id), user_id TEXT NOT NULL REFERENCES users(id),
+ joined_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+ id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+ sender_id TEXT NOT NULL REFERENCES users(id), ciphertext TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+ id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES devices(id), endpoint TEXT NOT NULL UNIQUE,
+ p256dh TEXT NOT NULL, auth TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id,created_at);
+CREATE INDEX IF NOT EXISTS idx_members_user ON conversation_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id);
+CREATE INDEX IF NOT EXISTS idx_push_device ON push_subscriptions(device_id);
+CREATE INDEX IF NOT EXISTS idx_requests_receiver ON connection_requests(receiver_id,status);
