@@ -1,1 +1,14 @@
-{"name":"silencer","compatibility_date":"2026-11-01","assets":{"directory":"./public"}}
+{
+  "name": "silencer",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./public"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "silencer-db",
+      "database_id": "f47bd64a-90c2-421c-a86f-27ea09c5f5fc"
+    }
+  ]
+}
