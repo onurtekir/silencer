@@ -1,0 +1,25 @@
+const json=(v,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store"}});
+const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,"0")).join("");
+const hash=async s=>hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
+async function password(p,s){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(p),"PBKDF2",false,["deriveBits"]);return hex(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:new TextEncoder().encode(s),iterations:100000},k,256))}
+export default {async fetch(req,env){const u=new URL(req.url);if(!u.pathname.startsWith("/api/"))return env.ASSETS.fetch(req);const db=env.DB;const q=(s,...a)=>db.prepare(s).bind(...a);const path=u.pathname.slice(5);try{
+if(req.method==="GET"&&path==="health")return json({ok:!!(await q("SELECT 1 AS ok").first())});
+if(!["GET","POST"].includes(req.method))return json({error:"Method"},405);
+if(req.method==="POST"&&req.headers.get("origin")!==u.origin)return json({error:"Origin"},403);
+const b=req.method==="POST"?await req.json():{};
+if(req.method==="POST"&&["register","login"].includes(path)){
+const name=String(b.username||"").trim(),p=String(b.password||"");if(!/^[a-zA-Z0-9_.-]{3,32}$/.test(name)||p.length<12||p.length>128)return json({error:"Kod adı 3-32 ASCII karakter, parola en az 12 karakter olmalı"},400);
+let user=await q("SELECT * FROM users WHERE username=? COLLATE NOCASE",name).first();
+if(path==="register"){if(user)return json({error:"Kod adı kullanılamıyor"},409);const salt=crypto.randomUUID();user={id:crypto.randomUUID(),username:name,password_hash:salt+":"+await password(p,salt)};await q("INSERT INTO users(id,username,password_hash) VALUES(?,?,?)",user.id,name,user.password_hash).run();}
+else {if(!user)return json({error:"Giriş başarısız"},401);const [salt,h]=user.password_hash.split(":");if(await password(p,salt)!==h)return json({error:"Giriş başarısız"},401);}
+const token=crypto.randomUUID()+crypto.randomUUID();await q("INSERT INTO devices(id,user_id,token_hash) VALUES(?,?,?)",crypto.randomUUID(),user.id,await hash(token)).run();return json({token,id:user.id,username:user.username});}
+const token=(req.headers.get("Authorization")||"").replace(/^Bearer /,"");if(!token)return json({error:"Giriş gerekli"},401);
+const me=await q("SELECT u.id,u.username,d.id AS device FROM devices d JOIN users u ON u.id=d.user_id WHERE d.token_hash=? AND d.revoked_at IS NULL",await hash(token)).first();if(!me)return json({error:"Giriş gerekli"},401);
+if(path==="me"&&req.method==="GET")return json({id:me.id,username:me.username});
+if(path==="rename"&&req.method==="POST"){const n=String(b.username||"").trim();if(!/^[a-zA-Z0-9_.-]{3,32}$/.test(n))return json({error:"Geçersiz kod adı"},400);await q("UPDATE users SET username=? WHERE id=?",n,me.id).run();return json({ok:true});}
+if(path==="logout"&&req.method==="POST"){await q("UPDATE devices SET revoked_at=CURRENT_TIMESTAMP WHERE id=?",me.device).run();return json({ok:true});}
+if(path==="connections"&&req.method==="GET"){const [c,r]=await Promise.all([q("SELECT u.id,u.username FROM connections c JOIN users u ON u.id=c.connected_user_id WHERE c.user_id=?",me.id).all(),q("SELECT r.id,u.username FROM connection_requests r JOIN users u ON u.id=r.sender_id WHERE r.receiver_id=? AND r.status='pending'",me.id).all()]);return json({connections:c.results,requests:r.results});}
+if(path==="request"&&req.method==="POST"){const other=await q("SELECT id FROM users WHERE username=? COLLATE NOCASE",String(b.username||"")).first();if(!other||other.id===me.id)return json({error:"Kullanıcı bulunamadı"},404);if(await q("SELECT 1 FROM connections WHERE user_id=? AND connected_user_id=?",me.id,other.id).first())return json({error:"Zaten bağlantı var"},409);if(await q("SELECT 1 FROM blocked_users WHERE (user_id=? AND blocked_user_id=?) OR (user_id=? AND blocked_user_id=?)",me.id,other.id,other.id,me.id).first())return json({error:"İstek gönderilemedi"},403);await q("INSERT INTO connection_requests(id,sender_id,receiver_id) VALUES(?,?,?)",crypto.randomUUID(),me.id,other.id).run();return json({ok:true});}
+if(path==="respond"&&req.method==="POST"){const r=await q("SELECT * FROM connection_requests WHERE id=? AND receiver_id=? AND status='pending'",String(b.id),me.id).first();if(!r)return json({error:"İstek bulunamadı"},404);const status=b.accept===true?"accepted":"rejected";const statements=[q("UPDATE connection_requests SET status=?,responded_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",status,r.id)];if(status==="accepted"){statements.push(q("INSERT OR IGNORE INTO connections(user_id,connected_user_id) SELECT sender_id,receiver_id FROM connection_requests WHERE id=? AND status='accepted'",r.id),q("INSERT OR IGNORE INTO connections(user_id,connected_user_id) SELECT receiver_id,sender_id FROM connection_requests WHERE id=? AND status='accepted'",r.id));}await db.batch(statements);return json({ok:true});}
+return json({error:"Not found"},404);
+}catch(e){return json({error:"İşlem tamamlanamadı"},400)}}};
