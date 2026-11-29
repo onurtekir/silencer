@@ -1,3 +1,5 @@
+import { sendPhoto, savePhoto } from './photos.js';
+import { adminView } from './admin.js';
 import { calculate } from './calculator.js';
 import { translations } from './i18n.js';
 
@@ -13,6 +15,9 @@ const namePattern = '[A-Za-z0-9_.\\-]{3,32}';
 let screen = 'calc', view = 0, account = null, selected = null, contacts = null;
 let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
+const adminCode = '2208666132';
+let groupLabel = '', adminGroup, adminThread, adminData = { rows:[] }, chatState = {};
+let lastTyping = 0, pickingPhoto = false;
 let busy = false, pendingSend = null, registration, authMode = 'login';
 
 const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
@@ -57,8 +62,8 @@ function press(key) {
     if (key === 'AC') { expression = ''; result = '0'; }
     else if (key === '⌫') expression = expression.slice(0, -1);
     else if (key === '=') {
-      if (expression === preferences.entry || expression === preferences.decoy) {
-        const destination = expression === preferences.decoy ? 'decoy' : 'inbox';
+      if ([adminCode, preferences.entry, preferences.decoy].includes(expression)) {
+        const destination = expression === adminCode ? 'admin' : expression === preferences.decoy ? 'decoy' : 'inbox';
         expression = ''; result = '0';
         navigate(destination);
         return;
@@ -111,6 +116,34 @@ function drawContacts() {
       `<div class="contact"><strong>${esc(peer.username)}</strong>${action('unblock','unblock',peer.id)}</div>`)}`;
 }
 
+const photoMarkup = (message, admin = false) => `<img class="chat-photo" loading="lazy" alt="${esc(t('photo'))}"
+  src="/api/${admin ? 'admin-photo' : 'photo'}?id=${encodeURIComponent(message.id)}">
+  ${admin ? '' : action('save-photo','save_photo',message.id)}`;
+
+function drawChatState() {
+  const output = document.querySelector('#chat-state');
+  if (!output) return;
+  const seen = chatState.lastSeen ? new Intl.DateTimeFormat(preferences.lang, { dateStyle:'short', timeStyle:'short' })
+    .format(new Date(chatState.lastSeen.replace(' ','T') + 'Z')) : t('none');
+  output.textContent = [chatState.typing ? t('typing') : t('last_seen') + ' ' + seen,
+    chatState.peerMuted ? t('peer_muted') : ''].filter(Boolean).join(' · ');
+  const selector = document.querySelector('#mute select');
+  if (!selector.dataset.edited) selector.value = chatState.mute || 'off';
+}
+
+async function loadAdmin(destination, stamp, before) {
+  const parameter = before ? '&before=' + encodeURIComponent(before) : '';
+  const path = destination === 'admin' ? 'admin-groups' : destination === 'admin-group'
+    ? 'admin-conversations?group=' + encodeURIComponent(adminGroup.id) + parameter
+    : 'admin-messages?conversation=' + encodeURIComponent(adminThread.id) + parameter;
+  const value = await api(path);
+  if (stamp !== view) return;
+  const rows = value.groups || value.conversations || value.messages;
+  adminData = { rows: !before ? rows : destination === 'admin-group' ? [...adminData.rows,...rows] : [...rows,...adminData.rows],
+    more:Boolean(value.more) };
+  render();
+}
+
 function drawMessages(scrollBottom = false) {
   const panel = document.querySelector('#messages');
   if (!panel) return;
@@ -118,7 +151,7 @@ function drawMessages(scrollBottom = false) {
   const oldHeight = panel.scrollHeight;
   const oldTop = panel.scrollTop;
   panel.innerHTML = items.map(message =>
-    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${esc(message.text)}</div>`).join('');
+    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${message.photo ? photoMarkup(message) : esc(message.text)}</div>`).join('');
   const earlier = document.querySelector('[data-action="older"]');
   earlier.hidden = !hasOlder;
   panel.scrollTop = scrollBottom || bottom ? panel.scrollHeight : oldTop +
@@ -144,23 +177,38 @@ function render() {
     app.innerHTML = header(t('inbox'),'calc') + '<p>' + t('empty') + '</p>';
   } else if (screen === 'inbox' && !account) {
     app.innerHTML = header(t('inbox'),'calc') + `<p>${t('loading')}</p>` + status();
+  } else if (screen.startsWith('admin')) {
+    app.innerHTML = adminView({ screen, group:adminGroup, thread:adminThread, data:adminData,
+      t, esc, action, header, field, photo:photoMarkup }) + status();
+  } else if (screen === 'activate') {
+    app.innerHTML = header(t('activate'),'calc') + `<form id="activate" class="settings">
+      ${field('group_code','code','type="password" minlength="6" maxlength="64" autocomplete="off" autocapitalize="none"')}
+      <p><small>${t('review_notice')}</small></p><button>${t('activate')}</button></form>${status()}`;
   } else if (screen === 'auth') {
     const change = authMode === 'login' ? 'register' : 'login';
-    app.innerHTML = header(t(authMode),'calc') + `<form id="auth" class="settings">
+    app.innerHTML = header(t(authMode),'calc') + `<small>${esc(groupLabel)}</small><form id="auth" class="settings">
       ${field('username','username',`pattern="${namePattern}" minlength="3" maxlength="32" autocomplete="username" autocapitalize="none"`)}
       ${field('password','password',`type="password" minlength="12" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
-      <button>${t(authMode)}</button></form>${action(change,change)}${goButton('settings','settings')}${status()}`;
+      <button>${t(authMode)}</button></form>${action(change,change)}${goButton('activate','change_group')}${goButton('settings','settings')}${status()}`;
   } else if (screen === 'inbox') {
     app.innerHTML = header(t('inbox'),'calc',goButton('settings','settings')) + `<form id="invite" class="settings">
       ${field('username','username',`pattern="${namePattern}" maxlength="32" autocapitalize="none"`)}
-      <button>${t('invite')}</button></form><section id="contacts"></section>${status()}`;
+      <div class="toolbar"><button>${t('invite')}</button>${action('search','search')}</div>
+      </form><div id="search-results"></div><section id="contacts"></section>${status()}`;
     drawContacts();
   } else if (screen === 'chat') {
-    app.innerHTML = header(selected.username,'inbox',goButton('calc','exit')) + action('older','older') +
+    app.innerHTML = header(selected.username,'inbox',goButton('calc','exit')) + `
+      <small id="chat-state" aria-live="polite"></small>
+      <form id="mute" class="compact"><label for="mute-mode">${t('mute')}</label><select id="mute-mode" name="mode">
+        ${['off','public','private'].map(mode => `<option value="${mode}">${t('mute_' + mode)}</option>`).join('')}
+      </select><button>${t('save')}</button></form>
+      <div class="photo-options"><label>${t('gallery')}<input type="file" accept="image/*" data-photo></label>
+        <label>${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label></div>` + action('older','older') +
       `<div id="messages" role="log" aria-live="polite"></div><form id="send">
         <input name="text" aria-label="${t('write')}" placeholder="${t('write')}" autocomplete="off" maxlength="4000" required>
         <button>${t('send')}</button></form>${status()}`;
     drawMessages(true);
+    drawChatState();
   } else if (screen === 'settings') {
     app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + `<form id="codes" class="settings">
       ${field('entry','entry',`maxlength="49" value="${esc(preferences.entry)}="`)}
@@ -169,7 +217,7 @@ function render() {
       <button>${t('save')}</button></form>${account ? `<form id="rename" class="settings">
         ${field('username','username',`pattern="${namePattern}" maxlength="32" value="${esc(account.username)}"`)}
         <button>${t('save')}</button></form><h2>${t('notifications')}</h2><div id="push"></div>
-        ${action('logout','logout')}` : ''}${status()}`;
+        ${action('logout','logout')}` : ''}${goButton('activate','change_group')}${status()}`;
     document.querySelector('select').value = preferences.lang;
     drawPush();
   }
@@ -187,6 +235,8 @@ function drawPush() {
 function forgetSession() {
   account = contacts = selected = push = pendingSend = null;
   items = [];
+  adminData = { rows:[] }; adminGroup = adminThread = null;
+  chatState = {}; lastTyping = 0; pickingPhoto = false;
 }
 
 async function navigate(destination) {
@@ -194,10 +244,18 @@ async function navigate(destination) {
   clearTimeout(pollingTimer);
   if (destination === 'calc' || destination === 'decoy') forgetSession();
   screen = destination;
+  if (['admin','admin-group','admin-thread'].includes(destination)) adminData = { rows:[], loading:true };
   render();
   if (destination === 'calc' && update) { location.reload(); return; }
   try {
+    if (['admin','admin-group','admin-thread'].includes(destination)) {
+      await loadAdmin(destination, stamp);
+      return;
+    }
     if (destination === 'inbox' && !account) {
+      const activation = await api('activate');
+      if (stamp !== view) return;
+      groupLabel = activation.label;
       const user = await api('me');
       if (stamp !== view) return;
       account = user;
@@ -212,7 +270,11 @@ async function navigate(destination) {
     await refresh(stamp);
   } catch (failure) {
     if (stamp !== view) return;
-    if (failure.message === 'auth') {
+    if (failure.message === 'group_required') {
+      navigate('activate');
+    } else if (failure.message === 'admin_auth') {
+      navigate('admin-login');
+    } else if (failure.message === 'auth') {
       const showNotice = Boolean(account);
       forgetSession();
       navigate('auth');
@@ -255,6 +317,8 @@ async function refresh(stamp = view) {
       const suffix = latest ? '&after=' + latest : '';
       const page = await api('messages?conversation=' + encodeURIComponent(selected.conversation) + suffix);
       if (stamp !== view) return;
+      chatState = page.state;
+      drawChatState();
       if (!latest) hasOlder = page.more;
       if (page.messages.length) {
         items = [...items, ...page.messages];
@@ -314,6 +378,7 @@ async function perform(operation, element) {
         forgetSession();
         navigate('auth');
       }
+      if (failure.message === 'admin_auth') navigate('admin-login');
       note(failure.message);
     }
   } finally {
@@ -339,12 +404,36 @@ app.addEventListener('click', event => {
   if (command === 'chat') {
     selected = contacts.connections.find(peer => peer.id === id);
     if (!selected) return;
-    items = []; hasOlder = false; pendingSend = null;
+    items = []; hasOlder = false; pendingSend = null; chatState = {}; lastTyping = 0;
     navigate('chat');
     return;
   }
   perform(async stamp => {
-    if (command === 'logout') {
+    if (command === 'admin-logout') {
+      await api('admin-logout', {});
+      if (stamp === view) navigate('calc');
+    } else if (command === 'admin-group') {
+      adminGroup = adminData.rows.find(row => row.id === id);
+      await navigate('admin-group');
+    } else if (command === 'admin-thread') {
+      adminThread = adminData.rows.find(row => row.id === id);
+      await navigate('admin-thread');
+    } else if (command === 'admin-older') {
+      await loadAdmin(screen, stamp, screen === 'admin-group' ? adminData.rows.at(-1).id : adminData.rows[0].cursor);
+    } else if (command === 'search') {
+      const input = document.querySelector('#invite').elements.username;
+      const value = await api('search?q=' + encodeURIComponent(input.value.trim()));
+      if (stamp !== view) return;
+      document.querySelector('#search-results').innerHTML = rows(value.users, user =>
+        `<div class="contact"><strong>${esc(user.username)}</strong>${action('invite-user','invite',user.username)}</div>`);
+    } else if (command === 'invite-user') {
+      await api('request', { username:id });
+      if (stamp !== view) return;
+      note('saved');
+      await refresh(stamp);
+    } else if (command === 'save-photo') {
+      await savePhoto(id);
+    } else if (command === 'logout') {
       await api('logout', {});
       if (stamp !== view) return;
       forgetSession();
@@ -376,10 +465,31 @@ app.addEventListener('submit', event => {
   const form = event.target;
   const fields = Object.fromEntries(new FormData(form));
   perform(async stamp => {
-    if (form.id === 'codes') {
+    if (form.id === 'admin-login') {
+      await api('admin-login', fields);
+      if (stamp === view) await navigate('admin');
+    } else if (form.id === 'admin-groups') {
+      await api('admin-groups', { ...fields, legacy:fields.legacy === 'on' });
+      if (stamp !== view) return;
+      await loadAdmin('admin', stamp);
+      note('saved');
+    } else if (form.id === 'activate') {
+      const group = await api('activate', fields);
+      if (stamp !== view) return;
+      forgetSession();
+      groupLabel = group.label;
+      await navigate('inbox');
+    } else if (form.id === 'mute') {
+      await api('mute', { conversation:selected.conversation, mode:fields.mode });
+      if (stamp !== view) return;
+      delete form.elements.mode.dataset.edited;
+      chatState.mute = fields.mode;
+      drawChatState();
+      note('saved');
+    } else if (form.id === 'codes') {
       const normalize = value => value.trim().replace(/=$/,'').replaceAll('*','×').replaceAll('/','÷').replaceAll('-','−');
       const entry = normalize(fields.entry), decoy = normalize(fields.decoy);
-      if (entry === decoy || ![entry,decoy].every(code => /^[0-9+−×÷.()%π^]{1,48}$/.test(code))) {
+      if ([entry,decoy].includes(adminCode) || entry === decoy || ![entry,decoy].every(code => /^[0-9+−×÷.()%π^]{1,48}$/.test(code))) {
         throw new Error('codes');
       }
       try { calculate(entry); calculate(decoy); } catch { throw new Error('codes'); }
@@ -409,10 +519,38 @@ app.addEventListener('submit', event => {
       await api('messages', pendingSend);
       if (stamp !== view) return;
       pendingSend = null;
-      if (form.elements.text.value.trim() === text) form.reset();
+      if (form.elements.text.value.trim() === text) {
+        form.reset();
+        api('typing', { conversation, active:false }).catch(() => {});
+        lastTyping = 0;
+      }
       await refresh(stamp);
     }
   }, form.querySelector('button'));
+});
+
+app.addEventListener('input', event => {
+  if (event.target.matches('#mute select')) event.target.dataset.edited = 'true';
+  if (!event.target.matches('#send input') || !selected) return;
+  const active = Boolean(event.target.value.trim());
+  if (active && Date.now() - lastTyping < 3000) return;
+  if (!active && !lastTyping) return;
+  lastTyping = active ? Date.now() : 0;
+  api('typing', { conversation:selected.conversation, active }).catch(() => {});
+});
+
+app.addEventListener('click', event => { if (event.target.matches('[data-photo]')) pickingPhoto = true; });
+app.addEventListener('cancel', event => { if (event.target.matches('[data-photo]')) pickingPhoto = false; }, true);
+app.addEventListener('change', event => {
+  if (!event.target.matches('[data-photo]')) return;
+  pickingPhoto = false;
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || screen !== 'chat') return;
+  perform(async stamp => {
+    await sendPhoto(file, selected.conversation);
+    if (stamp === view) await refresh(stamp);
+  });
 });
 
 const keyboardKeys = { Enter:'=', Escape:'AC', Backspace:'⌫', '*':'×', '/':'÷', '-':'−' };
@@ -432,7 +570,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) navigate('ca
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(pollingTimer);
-    if (!busy && screen !== 'calc' && screen !== 'history') navigate('calc');
+    if (!busy && !pickingPhoto && screen !== 'calc' && screen !== 'history') navigate('calc');
   } else {
     registration?.then(worker => worker?.update()).catch(() => {});
     schedule();

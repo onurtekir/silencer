@@ -57,3 +57,41 @@ INSERT OR IGNORE INTO conversation_members(conversation_id,user_id)
 INSERT OR IGNORE INTO conversation_members(conversation_id,user_id)
  SELECT converse.id,c.connected_user_id FROM connections c JOIN conversations converse
  ON converse.id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id);
+
+-- Group profiles leave legacy account IDs and password hashes intact.
+CREATE TABLE IF NOT EXISTS user_groups (
+ id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS group_profiles (
+ user_id TEXT PRIMARY KEY REFERENCES users(id),
+ group_id TEXT NOT NULL REFERENCES user_groups(id),
+ username TEXT NOT NULL COLLATE NOCASE,
+ UNIQUE(group_id, username)
+);
+INSERT OR IGNORE INTO user_groups(id,label)
+ SELECT 'legacy','Existing accounts' WHERE EXISTS (
+   SELECT 1 FROM users WHERE NOT EXISTS (SELECT 1 FROM group_profiles WHERE user_id=users.id)
+ );
+INSERT OR IGNORE INTO group_profiles(user_id,group_id,username)
+ SELECT id,'legacy',username FROM users WHERE NOT EXISTS (
+   SELECT 1 FROM group_profiles WHERE user_id=users.id
+ );
+CREATE TABLE IF NOT EXISTS admin_sessions (
+ token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_reads (
+ id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+ viewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS chat_preferences (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id),
+ user_id TEXT NOT NULL REFERENCES users(id),
+ mute TEXT NOT NULL DEFAULT 'off' CHECK (mute IN ('off','public','private')),
+ typing_until INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(conversation_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS message_photos (
+ message_id TEXT PRIMARY KEY REFERENCES messages(id),
+ iv BLOB NOT NULL, encrypted BLOB NOT NULL
+);

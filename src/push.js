@@ -26,7 +26,8 @@ export async function notify(q, env, recipient, conversation, sender) {
     AND d.revoked_at IS NULL AND d.created_at>datetime('now','-30 days')
     AND EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id=? AND user_id=d.user_id)
     AND EXISTS (SELECT 1 FROM connections WHERE user_id=d.user_id AND connected_user_id=?)
-    ORDER BY p.created_at DESC LIMIT 20`, recipient, conversation, sender).all();
+    AND NOT EXISTS (SELECT 1 FROM chat_preferences WHERE conversation_id=? AND user_id=d.user_id AND mute<>'off')
+    ORDER BY p.created_at DESC LIMIT 20`, recipient, conversation, sender, conversation).all();
   if (!results.length) return;
   const publicKey = decode(env.VAPID_PUBLIC_KEY);
   const key = await crypto.subtle.importKey('jwk', {

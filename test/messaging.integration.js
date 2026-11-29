@@ -6,27 +6,33 @@ if (!base || !['localhost', '127.0.0.1'].includes(new URL(base).hostname)) {
   throw new Error('SILENCER_TEST_URL must point to an isolated local Wrangler server.');
 }
 const origin = new URL(base).origin;
+const adminPassword = process.env.SILENCER_TEST_ADMIN_PASSWORD;
+if (!adminPassword) throw new Error('Set SILENCER_TEST_ADMIN_PASSWORD to the isolated Worker admin password.');
+const suiteGroup = name => 'g-' + name;
 const password = 'Reusable in isolated tests only 5';
 const name = () => 'test-' + crypto.randomUUID().slice(0, 12);
 const conversationURL = (conversation, query = '') => 'messages?conversation=' + encodeURIComponent(conversation) + query;
 
 function client() {
-  let cookie = '';
+  const cookies = new Map();
   return async (path, data, expected = 200, customOrigin = origin) => {
     const response = await fetch(new URL('/api/' + path, base), {
       headers: {
-        ...(cookie && { Cookie:cookie }),
-        ...(data !== undefined && { Origin:customOrigin, 'Content-Type':'application/json' })
+        ...(cookies.size && { Cookie:[...cookies.values()].join('; ') }),
+        ...(data !== undefined && { Origin:customOrigin, 'Content-Type':Buffer.isBuffer(data) ? 'image/jpeg' : 'application/json' })
       },
-      ...(data !== undefined && { method:'POST', body:JSON.stringify(data) })
+      ...(data !== undefined && { method:'POST', body:Buffer.isBuffer(data) ? data : JSON.stringify(data) })
     });
-    const body = await response.json();
+    const body = response.headers.get('Content-Type') === 'image/jpeg'
+      ? Buffer.from(await response.arrayBuffer()) : await response.json();
     assert.equal(response.status, expected, path + ' ' + JSON.stringify(body));
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     if (response.headers.has('Set-Cookie')) {
       const setCookie = response.headers.get('Set-Cookie');
-      assert.match(setCookie, /^__Host-calc_session=([a-f\d]{64})?; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
-      cookie = setCookie.split(';')[0];
+      assert.match(setCookie, /^__Host-calc_(session|admin|group)=[a-z0-9_-]*; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+      const key = setCookie.split('=')[0];
+      if (setCookie.endsWith('Max-Age=0')) cookies.delete(key);
+      else cookies.set(key, setCookie.split(';')[0]);
     }
     return body;
   };
@@ -35,14 +41,31 @@ function client() {
 test('D1 sessions, approval, bidirectional messages, pagination and access revocation', async () => {
   const alice = client(), bob = client(), outsider = client();
   const aliceName = name(), bobName = name();
-  assert.equal((await alice('health')).version, '0.2.0');
+  assert.equal((await alice('health')).version, '0.2.1');
+  const admin = client();
+  await alice('admin-groups', undefined, 401);
+  await admin('admin-login', { password:adminPassword });
+  const code = suiteGroup(name());
+  const otherCode = suiteGroup(name());
+  const group = await admin('admin-groups', { code, label:'North' }, 201);
+  await admin('admin-groups', { code:otherCode, label:'South' }, 201);
+  assert.equal((await admin('admin-groups')).groups.some(row => row.id === group.id), true);
+  await alice('activate', undefined, 403);
+  await alice('activate', { code:'not-a-real-code' }, 400);
+  await alice('register', { username:aliceName, password }, 403);
+  for (const user of [alice,bob,outsider]) await user('activate', { code });
+  assert.equal((await alice('activate')).label, 'North');
   await alice('connections', undefined, 401);
   await alice('register', { username:aliceName, password }, 403, 'https://another-origin.example');
   await alice('register', { username:aliceName, password:'short' }, 400);
   const a = await alice('register', { username:aliceName, password });
   const b = await bob('register', { username:bobName, password });
   await outsider('register', { username:aliceName.toUpperCase(), password }, 409);
-  await outsider('register', { username:name(), password });
+  await outsider('activate', { code:otherCode });
+  const sameName = await outsider('register', { username:aliceName.toUpperCase(), password });
+  assert.notEqual(sameName.id, a.id);
+  assert.deepEqual((await outsider('search?q=' + bobName)).users, []);
+  await outsider('request', { username:bobName }, 409);
   await bob('rename', { username:aliceName }, 409);
   const renamed = name();
   assert.equal((await bob('rename', { username:renamed })).username, renamed);
@@ -53,6 +76,7 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   assert.equal((await bob('push')).enabled, false);
   await bob('push', { enabled:false });
 
+  assert.deepEqual((await alice('search?q=' + renamed)).users, [{ username:renamed }]);
   await alice('request', { username:renamed });
   await bob('request', { username:aliceName }, 409);
   const incoming = (await bob('connections')).requests[0];
@@ -97,6 +121,39 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   assert.deepEqual(earlier.messages.map(message => message.id), [first.id,reply.id]);
   assert.equal(earlier.more, false);
 
+  await alice('typing', { conversation, active:true });
+  const typing = (await bob(conversationURL(conversation))).state;
+  assert.equal(typing.typing, 1);
+  assert.match(typing.lastSeen, /\d{4}-\d{2}-\d{2}/);
+  await alice('typing', { conversation, active:false });
+  assert.equal((await bob(conversationURL(conversation))).state.typing, 0);
+  await alice('mute', { conversation, mode:'public' });
+  assert.equal((await bob(conversationURL(conversation))).state.peerMuted, 1);
+  await alice('mute', { conversation, mode:'private' });
+  assert.equal((await bob(conversationURL(conversation))).state.peerMuted, 0);
+  assert.equal((await alice(conversationURL(conversation))).state.mute, 'private');
+
+  const photoId = crypto.randomUUID();
+  const photo = 'photo?id=' + photoId;
+  const photoUpload = photo + '&conversation=' + encodeURIComponent(conversation);
+  const jpeg = Buffer.from([255,216,255,224,0,4,0,0,255,217]);
+  await alice(photoUpload, Buffer.from('invalid'), 400);
+  await alice(photoUpload, jpeg, 201);
+  await alice(photoUpload, jpeg);
+  assert.deepEqual(await bob(photo), jpeg);
+  await outsider(photo, undefined, 404);
+  await alice('admin-photo?id=' + photoId, undefined, 401);
+  assert.deepEqual(await admin('admin-photo?id=' + photoId), jpeg);
+  assert.equal((await bob(conversationURL(conversation))).messages.at(-1).photo, 1);
+  assert.equal((await admin('admin-conversations?group=' + group.id)).conversations[0].id, conversation);
+  const review = await admin('admin-messages?conversation=' + encodeURIComponent(conversation));
+  assert.equal(review.messages.at(-1).id, photoId);
+  await admin('admin-logout', {});
+  await admin('admin-groups', undefined, 401);
+  await outsider('activate', { code });
+  await outsider('me', undefined, 401);
+  assert.equal((await outsider('login', { username:aliceName, password })).id, a.id);
+
   await bob('remove', { id:a.id });
   await alice(conversationURL(conversation), undefined, 404);
   await alice('request', { username:renamed });
@@ -114,6 +171,11 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
 test('bounded login attempts', async () => {
   const attacker = client();
   const username = name();
+  const admin = client();
+  await admin('admin-login', { password:adminPassword });
+  const code = suiteGroup(name());
+  await admin('admin-groups', { code, label:'Rate limit test' }, 201);
+  await attacker('activate', { code });
   for (let i = 0; i < 12; i++) await attacker('login', { username, password }, 401);
   await attacker('login', { username, password }, 429);
 });

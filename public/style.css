@@ -35,3 +35,13 @@ select { display:block; width:100%; margin-top:6px; padding:10px; border-radius:
 #startup { display:grid; position:fixed; inset:0; z-index:1; place-content:center; justify-items:center; gap:12px; background:#11151c; font-size:1.5rem; }
 #startup img { border-radius:23px; }
 button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid #39ef9e; outline-offset:2px; }
+
+.compact, .photo-options { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.compact label, .photo-options label { margin:0; }
+.compact select { width:auto; flex:1; min-width:0; margin:0; }
+.checkbox { width:auto; }
+.photo-options label { position:relative; cursor:pointer; background:#252d39; border-radius:10px; padding:8px; font-size:.85rem; }
+.photo-options input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.photo-options label:focus-within { outline:2px solid #39ef9e; }
+.chat-photo { display:block; width:min(100%, 320px); height:auto; border-radius:10px; }
+.chat-photo + button { margin-top:6px; font-size:.85rem; }
