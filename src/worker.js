@@ -1,6 +1,6 @@
 import { adminRoute, groupCode, groupFor, isAdmin, validConversation } from './groups.js';
 import { photoRoute } from './photos.js';
-import { configurePush, notify, notifyDevice, validEndpoint } from './push.js';
+import { configurePush, drainPush, maintainPush, queuePushTest, validEndpoint } from './push.js';
 
 const encoder = new TextEncoder();
 const SESSION_DAYS = 30;
@@ -302,7 +302,7 @@ async function messages(q, url, method, body, me, onMessage) {
       AND ciphertext=? AND EXISTS(${peerAccess})`, body.id, conversation, me, text, conversation, me).first();
     return prior ? json({ ok: true }) : error('not_found', 404);
   }
-  onMessage(access.user_id, conversation, me);
+  onMessage(body.id);
   return json({ ok: true }, 201);
 }
 
@@ -331,8 +331,8 @@ async function route(request, env, ctx, url) {
   if (method === 'POST' && path !== 'photo') {
     try { body = await bodyOf(request); } catch { return error('invalid', 400); }
   }
-  const onMessage = (recipient, conversation, sender) => {
-    if (configurePush(env)) ctx.waitUntil(notify(q, env, url.origin, recipient, conversation, sender)
+  const onMessage = message => {
+    if (configurePush(env)) ctx.waitUntil(drainPush(q,env,{ message,origin:url.origin })
       .catch(exception => console.error('Push delivery failed', exception.name)));
   };
   const photoContext = { q, db, env, request, url, peerAccess, json, error, onMessage };
@@ -441,16 +441,17 @@ async function route(request, env, ctx, url) {
     const publicKey = configurePush(env);
     if (method === 'GET') {
       const row = await q('SELECT 1 FROM push_subscriptions WHERE device_id=? AND enabled=1', me.device).first();
-      return json({ publicKey, enabled: Boolean(row) });
+      const delivery = await q(`SELECT state,provider_status AS providerStatus,attempts FROM push_outbox
+        WHERE device_id=? AND recipient_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`,me.device,me.id).first();
+      return json({ publicKey, enabled:Boolean(row), delivery });
     }
     if (body.test === true) {
       if (!publicKey) return error('push_config',503);
-      if (!await q('SELECT 1 FROM push_subscriptions WHERE device_id=? AND enabled=1',me.device).first()) {
-        return error('push_unavailable',409);
-      }
       if (await limited(q,'push-test:' + me.device,60,2)) return error('rate',429);
+      const test = crypto.randomUUID();
+      if (!await queuePushTest(q,test,me.device,me.id,url.origin)) return error('push_unavailable',409);
       ctx.waitUntil(new Promise(resolve => setTimeout(resolve,6000))
-        .then(() => notifyDevice(q,env,url.origin,me.device))
+        .then(() => drainPush(q,env,{ test }))
         .catch(failure => console.error('Push test failed',failure.name)));
       return json({ ok:true },202);
     }
@@ -483,6 +484,9 @@ async function route(request, env, ctx, url) {
 }
 
 export default {
+  async scheduled(_event, env) {
+    await maintainPush((sql,...values) => env.DB.prepare(sql).bind(...values),env);
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);

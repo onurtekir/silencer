@@ -127,3 +127,36 @@ BEGIN
  INSERT INTO chat_read_events(conversation_id,user_id,through_cursor,after_cursor)
  VALUES(NEW.conversation_id,NEW.user_id,NEW.read_cursor,OLD.read_cursor);
 END;
+
+-- Record notifications in the same transaction that stores the message.
+CREATE TABLE IF NOT EXISTS push_outbox (
+ id TEXT PRIMARY KEY,
+ message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+ subscription_id TEXT NOT NULL,
+ recipient_id TEXT NOT NULL,
+ device_id TEXT NOT NULL,
+ origin TEXT,
+ created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+ due_at INTEGER NOT NULL DEFAULT (unixepoch()),
+ attempts INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','accepted','failed','skipped')),
+ provider_status INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_push_outbox_due ON push_outbox(state,due_at);
+CREATE INDEX IF NOT EXISTS idx_push_outbox_device ON push_outbox(device_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_push_outbox_message ON push_outbox(message_id);
+CREATE TRIGGER IF NOT EXISTS enqueue_message_push
+AFTER INSERT ON messages
+BEGIN
+ INSERT INTO push_outbox(id,message_id,subscription_id,recipient_id,device_id)
+ SELECT NEW.id||':'||p.id,NEW.id,p.id,d.user_id,d.id
+ FROM conversation_members cm
+ JOIN connections c ON c.user_id=cm.user_id AND c.connected_user_id=NEW.sender_id
+ JOIN devices d ON d.user_id=cm.user_id
+ JOIN push_subscriptions p ON p.device_id=d.id
+ WHERE cm.conversation_id=NEW.conversation_id AND cm.user_id<>NEW.sender_id
+ AND p.enabled=1 AND d.revoked_at IS NULL AND d.created_at>datetime('now','-30 days')
+ AND NOT EXISTS (SELECT 1 FROM chat_preferences cp WHERE cp.conversation_id=NEW.conversation_id
+   AND cp.user_id=cm.user_id AND cp.mute<>'off')
+ ORDER BY p.created_at DESC LIMIT 20;
+END;

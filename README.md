@@ -75,3 +75,5 @@ Yerel entegrasyon testinde izole Worker’a aynı değişken adlarıyla bir test
 Sohbette tek tik mesajın kaydedildiğini, çift tik alıcının uygulamasına ulaştığını, renkli çift tik sohbetin alıcı tarafından görüntülendiğini gösterir. İlk okunma zamanı kaydedilmişse tikin altında cihazın saat diliminde tarih ve 24 saatlik saat görünür. iPhone ve iPad’de **Fotoğrafı kaydet** görseli açar. Fotoğrafa basılı tutarak sistemin Fotoğraflara Kaydet seçeneğini kullanabilirsiniz. Diğer tarayıcılarda düğme JPEG indirmesini başlatır. Bildirim sesi cihazın bildirim izinlerine ve ses ayarlarına bağlıdır. Gerekirse uygulama ayarlarından bildirimleri yeniden bağlayabilirsiniz.
 
 Sohbet başlığındaki **Mesajlarda ara** seçeneği, o sohbetin tüm metin geçmişinde arama yapar. Bir sonuca dokununca mesaj çevresindeki konuşmayla birlikte açılır.
+
+Bildirimler mesajla birlikte D1 kuyruğuna kaydedilir. Worker hemen göndermeyi dener ve zamanlanmış işlem geçici hataları tekrar dener. Bildirim ayarları, son isteğin sağlayıcı tarafından kabul edilip edilmediğini gösterir. Üretim dağıtımında `schema.sql` içindeki kuyruk tablosu ve tetikleyicisini Worker’dan önce uygulayın.

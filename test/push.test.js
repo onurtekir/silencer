@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createECDH, generateKeyPairSync, hkdfSync, randomBytes, verify } from 'node:crypto';
 import { test } from 'node:test';
-import { encryptPush, notify, notifyDevice } from '../src/push.js';
+import { encryptPush, drainPush, queuePushTest } from '../src/push.js';
 
 const origin = 'https://calc.example';
 function recipient() {
@@ -54,17 +54,25 @@ test('background transport signs requests, refreshes expired endpoints and targe
   };
   const calls = [];
   const queries = [];
+  let attempt = 0;
   const q = (sql,...args) => {
     queries.push({sql,args});
-    return { all:async () => ({results:[client.subscription]}), run:async () => {} };
+    return {
+      all:async () => ({results:[{ id:'job',message_id:'message',subscription_id:'subscription',
+        recipient_id:'recipient',device_id:'device',origin,attempts:++attempt }]}),
+      first:async () => sql.includes('INSERT INTO push_outbox') ? {id:'test'} : client.subscription,
+      run:async () => {}
+    };
   };
   t.mock.method(globalThis,'fetch',async (url,request) => {
     calls.push({url,request});
-    return new Response(null,{status:calls.length === 1 ? 201 : 410});
+    return new Response(null,{status:[503,201,410][calls.length-1]});
   });
-  await notify(q,env,origin,'recipient','conversation','sender');
-  await notifyDevice(q,env,origin,'device');
-  assert.equal(calls.length,2);
+  await drainPush(q,env,{message:'message',origin});
+  await drainPush(q,env);
+  assert(await queuePushTest(q,'test','device','recipient',origin));
+  await drainPush(q,env,{test:'test'});
+  assert.equal(calls.length,3);
   assert.equal(calls[0].url,client.subscription.endpoint);
   const {headers,body} = calls[0].request;
   assert.equal(headers['Content-Encoding'],'aes128gcm');
@@ -75,9 +83,15 @@ test('background transport signs requests, refreshes expired endpoints and targe
   assert.equal(JSON.parse(Buffer.from(payload,'base64url')).aud,'https://fcm.googleapis.com');
   assert(verify('sha256',Buffer.from(header+'.'+payload),{key:vapid.publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')));
   assert.equal(calls[1].request.headers.Authorization,headers.Authorization);
-  assert.match(queries[0].sql,/d.revoked_at IS NULL/);
-  assert.match(queries[0].sql,/d\.created_at/);
-  assert.match(queries[0].sql,/mute<>'off'/);
-  assert.deepEqual(queries[1].args,['device']);
-  assert.deepEqual(queries[2].args,['subscription','device']);
+  assert.match(queries[1].sql,/d.revoked_at IS NULL/);
+  assert.match(queries[1].sql,/d\.created_at/);
+  assert.match(queries[1].sql,/mute<>'off'/);
+  assert.deepEqual(queries[0].args,['message']);
+  assert.deepEqual(queries[2].args,['pending',503,30,'job',1]);
+  assert.deepEqual(queries[3].args,[]);
+  assert.deepEqual(queries[5].args,['accepted',201,60,'job',2]);
+  assert.deepEqual(queries[6].args,['test','recipient','device',origin,'device']);
+  assert.deepEqual(queries[7].args,['test']);
+  assert.deepEqual(queries[9].args,['failed',410,120,'job',3]);
+  assert.deepEqual(queries[10].args,['subscription','device']);
 });

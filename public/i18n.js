@@ -1,4 +1,5 @@
 const tr = {
+  push_delivery_pending:'Son bildirim gönderim bekliyor.', push_delivery_accepted:'Son bildirimi sağlayıcı kabul etti.', push_delivery_failed:'Son bildirim sağlayıcıya gönderilemedi.', push_delivery_skipped:'Son bildirim için cihaz aboneliği artık uygun değil.',
   test_push:'Test bildirimi', test_push_wait:'Test bildirimi 6 saniye sonra gönderilecek. Şimdi uygulamayı arka plana alın.',
   message_search:'Mesajlarda ara', search_none:'Eşleşen mesaj bulunamadı.', search_more:'Daha fazla sonuç', search_results:'Arama sonuçları',
   admin_overview:'Genel bakış', admin_members:'Üye', admin_chats:'Sohbet', admin_recent:'Son 24 saatte mesaj', admin_group_create:'Grup oluştur', admin_active:'Etkin', admin_inactive:'Kod bekliyor', admin_view_chats:'Sohbetleri görüntüle', admin_view_chat:'Sohbeti aç', admin_last_message:'Son mesaj', admin_no_messages:'Henüz mesaj yok',
@@ -52,6 +53,7 @@ const tr = {
 };
 
 const en = {
+  push_delivery_pending:'The last notification is pending.', push_delivery_accepted:'The provider accepted the last notification.', push_delivery_failed:'The last notification could not be sent to the provider.', push_delivery_skipped:'The device subscription is no longer eligible for the last notification.',
   test_push:'Test notification', test_push_wait:'The test notification is sent in 6 seconds. Put the app in the background now.',
   message_search:'Search messages', search_none:'No matching messages.', search_more:'More results', search_results:'Search results',
   admin_overview:'Overview', admin_members:'Members', admin_chats:'Chats', admin_recent:'Messages in the last 24 hours', admin_group_create:'Create group', admin_active:'Active', admin_inactive:'Awaiting code', admin_view_chats:'View chats', admin_view_chat:'Open chat', admin_last_message:'Last message', admin_no_messages:'No messages yet',

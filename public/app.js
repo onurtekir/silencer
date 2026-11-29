@@ -392,6 +392,13 @@ function drawPush() {
   else if (!push.publicKey && !push.enabled) panel.textContent = t('push_config');
   else if (!push.enabled && ((!window.pushManager && !('PushManager' in window)) || !('Notification' in window))) panel.textContent = t('push_unavailable');
   else panel.innerHTML = push.enabled ? action('disable','disable') + action('repair-push','repair_push') + action('test-push','test_push') : action('enable','enable');
+  if (push?.delivery) {
+    const result = document.createElement('p');
+    result.className = 'push-delivery';
+    const { state, providerStatus } = push.delivery;
+    result.textContent = t('push_delivery_' + state) + (state === 'failed' && providerStatus ? ' (HTTP ' + providerStatus + ')' : '');
+    panel.append(result);
+  }
 }
 
 function forgetSession() {
@@ -519,7 +526,7 @@ async function restorePush(id) {
   } catch { restoredAccount = null; }
 }
 
-async function setPush(enabled, reconnect = false) {
+async function setPush(enabled) {
   if (!enabled) {
     await api('push', { enabled:false });
     const subscription = await (await getPushManager())?.getSubscription();
@@ -531,17 +538,13 @@ async function setPush(enabled, reconnect = false) {
   const manager = await getPushManager();
   if (!manager) throw new Error('push_unavailable');
   const decode = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
-  let subscription = await manager.getSubscription();
-  const key = decode(push.publicKey);
-  if (subscription && (reconnect || String(new Uint8Array(subscription.options.applicationServerKey)) !== String(key))) {
-    await subscription.unsubscribe();
-    subscription = null;
-  }
-  const installed = subscription ?? await manager.subscribe({ userVisibleOnly:true, applicationServerKey:key });
+  const subscription = await manager.getSubscription();
+  await subscription?.unsubscribe();
+  const installed = await manager.subscribe({ userVisibleOnly:true, applicationServerKey:decode(push.publicKey) });
   try {
     await api('push', { enabled:true, subscription:installed.toJSON() });
   } catch (failure) {
-    if (!subscription) await installed.unsubscribe().catch(() => {});
+    await installed.unsubscribe().catch(() => {});
     throw failure;
   }
 }
@@ -633,11 +636,16 @@ app.addEventListener('click', event => {
       await loadReadTimes(stamp);
     } else if (command === 'test-push') {
       await api('push', { test:true });
-      if (stamp === view) note('test_push_wait');
+      if (stamp === view) {
+        push.delivery = { state:'pending' };
+        drawPush();
+        note('test_push_wait');
+      }
     } else if (['enable','disable','repair-push'].includes(command)) {
-      await setPush(command !== 'disable', command === 'repair-push');
+      await setPush(command !== 'disable');
       if (stamp !== view) return;
       push.enabled = command !== 'disable';
+      push.delivery = null;
       drawPush();
       note('saved');
     } else {

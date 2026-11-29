@@ -15,5 +15,6 @@
       "database_id": "f47bd64a-90c2-421c-a86f-27ea09c5f5fc"
     }
   ],
+  "triggers": { "crons": ["* * * * *"] },
   "main": "src/worker.js"
 }

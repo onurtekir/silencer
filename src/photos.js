@@ -60,7 +60,7 @@ export async function photoRoute({ q, db, env, request, url, me, peerAccess, jso
       AND EXISTS(${peerAccess}) ON CONFLICT(message_id) DO NOTHING`, iv.buffer, encrypted, id, conversation, me, conversation, me)
   ]);
   if (photo.meta.changes) {
-    onMessage(access.user_id, conversation, me);
+    onMessage(id);
     return json({ ok:true }, 201);
   }
   if (!message.meta.changes && await q(`SELECT 1 FROM message_photos p JOIN messages m ON m.id=p.message_id

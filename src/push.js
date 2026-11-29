@@ -64,7 +64,7 @@ async function authorization(env, audience) {
   const now = Math.floor(Date.now()/1000);
   const cached = recentTokens.get(cacheKey);
   if (cached && cached.refresh > now) return cached.header;
-  const header = (async () => {
+  const header = await (async () => {
     const publicKey = decode(env.VAPID_PUBLIC_KEY);
     const key = await crypto.subtle.importKey('jwk', {
       kty:'EC', crv:'P-256', x:base64url(publicKey.slice(1,33)),
@@ -77,43 +77,72 @@ async function authorization(env, audience) {
     return `vapid t=${unsigned}.${base64url(new Uint8Array(signature))}, k=${env.VAPID_PUBLIC_KEY}`;
   })();
   recentTokens.set(cacheKey,{ refresh:now + 3600,header });
-  try { return await header; }
-  catch (failure) { recentTokens.delete(cacheKey); throw failure; }
+  return header;
 }
 
-async function deliver(q, env, origin, results) {
-  const deliveries = await Promise.allSettled(results.filter(row => validEndpoint(row.endpoint)).map(async row => {
-    const audience = new URL(row.endpoint).origin;
-    const [body, auth] = await Promise.all([encryptPush(row,origin),authorization(env,audience)]);
-    const response = await fetch(row.endpoint, {
-      method:'POST', redirect:'manual', body, headers:{
-        TTL:'3600', Urgency:'high', Authorization:auth, 'Content-Encoding':'aes128gcm',
-        'Content-Type':'application/octet-stream'
+async function send(env, origin, subscription) {
+  if (!validEndpoint(subscription.endpoint)) return 400;
+  const audience = new URL(subscription.endpoint).origin;
+  const [body, auth] = await Promise.all([encryptPush(subscription,origin),authorization(env,audience)]);
+  const response = await fetch(subscription.endpoint, {
+    method:'POST', redirect:'manual', body, headers:{
+      TTL:'3600', Urgency:'high', Authorization:auth, 'Content-Encoding':'aes128gcm',
+      'Content-Type':'application/octet-stream'
+    }, signal:AbortSignal.timeout(12000)
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+export async function queuePushTest(q, id, device, recipient, origin) {
+  const result = await q(`INSERT INTO push_outbox(id,subscription_id,recipient_id,device_id,origin,due_at)
+    SELECT ?,id,?,?,?,unixepoch()+6 FROM push_subscriptions WHERE device_id=? AND enabled=1
+    ORDER BY created_at DESC LIMIT 1 RETURNING id`,id,recipient,device,origin,device).first();
+  return Boolean(result);
+}
+
+export async function drainPush(q, env, filter = {}) {
+  if (!configurePush(env)) return;
+  const selector = filter.message ? 'AND message_id=?' : filter.test ? 'AND id=?' : '';
+  const parameters = filter.message ? [filter.message] : filter.test ? [filter.test] : [];
+  const { results } = await q(`UPDATE push_outbox SET attempts=attempts+1,due_at=unixepoch()+60 WHERE id IN (
+    SELECT id FROM push_outbox WHERE state='pending' AND attempts<5 AND due_at<=unixepoch()
+      AND created_at>unixepoch()-3600 ${selector}
+    ORDER BY due_at LIMIT 10
+  ) RETURNING id,message_id,subscription_id,recipient_id,device_id,origin,attempts`,...parameters).all();
+
+  await Promise.all(results.map(async job => {
+    const subscription = await q(`SELECT p.id,p.device_id,p.endpoint,p.p256dh,p.auth
+      FROM push_subscriptions p JOIN devices d ON d.id=p.device_id
+      LEFT JOIN messages m ON m.id=?
+      WHERE p.id=? AND p.enabled=1 AND d.user_id=? AND d.revoked_at IS NULL
+      AND d.created_at>datetime('now','-30 days')
+      AND ((m.id IS NULL AND ? IS NULL AND d.id=?)
+        OR (m.id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM connections c WHERE c.user_id=d.user_id AND c.connected_user_id=m.sender_id)
+        AND NOT EXISTS (SELECT 1 FROM chat_preferences cp WHERE cp.conversation_id=m.conversation_id
+          AND cp.user_id=d.user_id AND cp.mute<>'off')))`,
+      job.message_id,job.subscription_id,job.recipient_id,job.message_id,job.device_id).first();
+    let status = null;
+    if (subscription) {
+      try {
+        status = await send(env,job.origin || filter.origin || 'https://silencer.onurtekir.workers.dev',subscription);
+      } catch (exception) {
+        console.error('Push transport failed',exception.name);
       }
-    });
-    await response.body?.cancel();
-    if ([404,410].includes(response.status)) await q('DELETE FROM push_subscriptions WHERE id=? AND device_id=?',row.id,row.device_id).run();
-    else if (!response.ok) console.error('Push provider response',audience,response.status);
+    }
+    const accepted = status !== null && status >= 200 && status < 300;
+    const retryable = subscription && (status === null || [408,429].includes(status) || status >= 500);
+    const state = !subscription ? 'skipped' : accepted ? 'accepted' : retryable && job.attempts < 5 ? 'pending' : 'failed';
+    await q(`UPDATE push_outbox SET state=?,provider_status=?,due_at=unixepoch()+?
+      WHERE id=? AND attempts=?`,state,status,Math.min(600,15*2**job.attempts),job.id,job.attempts).run();
+    if ([404,410].includes(status)) await q('DELETE FROM push_subscriptions WHERE id=? AND device_id=?',subscription.id,subscription.device_id).run();
+    if (subscription && !accepted) console.error('Push provider did not accept',status,job.attempts);
   }));
-  for (const delivery of deliveries) {
-    if (delivery.status === 'rejected') console.error('Push transport failed',delivery.reason?.name);
-  }
 }
 
-const enabledDevices = `SELECT p.id,p.device_id,p.endpoint,p.p256dh,p.auth FROM push_subscriptions p
-  JOIN devices d ON d.id=p.device_id WHERE p.enabled=1 AND d.revoked_at IS NULL
-  AND d.created_at>datetime('now','-30 days')`;
-
-export async function notify(q, env, origin, recipient, conversation, sender) {
-  const { results } = await q(`${enabledDevices} AND d.user_id=?
-    AND EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id=? AND user_id=d.user_id)
-    AND EXISTS (SELECT 1 FROM connections WHERE user_id=d.user_id AND connected_user_id=?)
-    AND NOT EXISTS (SELECT 1 FROM chat_preferences WHERE conversation_id=? AND user_id=d.user_id AND mute<>'off')
-    ORDER BY p.created_at DESC LIMIT 20`,recipient,conversation,sender,conversation).all();
-  await deliver(q,env,origin,results);
-}
-
-export async function notifyDevice(q, env, origin, device) {
-  const { results } = await q(`${enabledDevices} AND d.id=?`,device).all();
-  await deliver(q,env,origin,results);
+export async function maintainPush(q, env) {
+  await q("UPDATE push_outbox SET state='failed' WHERE state='pending' AND due_at<=unixepoch() AND (attempts>=5 OR created_at<=unixepoch()-3600)").run();
+  await drainPush(q,env);
+  await q('DELETE FROM push_outbox WHERE created_at<=unixepoch()-86400').run();
 }
