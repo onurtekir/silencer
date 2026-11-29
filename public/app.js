@@ -390,8 +390,8 @@ function drawPush() {
   if (!panel) return;
   if (!push) panel.textContent = t('loading');
   else if (!push.publicKey && !push.enabled) panel.textContent = t('push_config');
-  else if (!push.enabled && (!('PushManager' in window) || !('Notification' in window))) panel.textContent = t('push_unavailable');
-  else panel.innerHTML = push.enabled ? action('disable','disable') + action('repair-push','repair_push') : action('enable','enable');
+  else if (!push.enabled && ((!window.pushManager && !('PushManager' in window)) || !('Notification' in window))) panel.textContent = t('push_unavailable');
+  else panel.innerHTML = push.enabled ? action('disable','disable') + action('repair-push','repair_push') + action('test-push','test_push') : action('enable','enable');
 }
 
 function forgetSession() {
@@ -505,39 +505,39 @@ async function refresh(stamp = view) {
   }
 }
 
+const getPushManager = async () => window.pushManager ?? (await registration)?.pushManager;
+
 let restoredAccount;
 async function restorePush(id) {
   if (restoredAccount === id || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   restoredAccount = id;
   try {
-    const worker = await registration;
-    const subscription = await worker?.pushManager?.getSubscription();
+    const subscription = await (await getPushManager())?.getSubscription();
     if (subscription && account?.id === id) {
       await api('push', { enabled:true, restore:true, subscription:subscription.toJSON() });
     }
   } catch { restoredAccount = null; }
 }
 
-async function setPush(enabled) {
+async function setPush(enabled, reconnect = false) {
   if (!enabled) {
     await api('push', { enabled:false });
-    const worker = await registration;
-    const subscription = await worker?.pushManager?.getSubscription();
+    const subscription = await (await getPushManager())?.getSubscription();
     await subscription?.unsubscribe().catch(() => {});
     return;
   }
   if (!push?.publicKey) throw new Error('push_config');
-  if (await Notification.requestPermission() !== 'granted') throw new Error('push_permission');
-  const worker = await registration;
-  if (!worker?.pushManager) throw new Error('push_unavailable');
+  if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') throw new Error('push_permission');
+  const manager = await getPushManager();
+  if (!manager) throw new Error('push_unavailable');
   const decode = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
-  let subscription = await worker.pushManager.getSubscription();
+  let subscription = await manager.getSubscription();
   const key = decode(push.publicKey);
-  if (subscription && String(new Uint8Array(subscription.options.applicationServerKey)) !== String(key)) {
+  if (subscription && (reconnect || String(new Uint8Array(subscription.options.applicationServerKey)) !== String(key))) {
     await subscription.unsubscribe();
     subscription = null;
   }
-  const installed = subscription ?? await worker.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:key });
+  const installed = subscription ?? await manager.subscribe({ userVisibleOnly:true, applicationServerKey:key });
   try {
     await api('push', { enabled:true, subscription:installed.toJSON() });
   } catch (failure) {
@@ -631,8 +631,11 @@ app.addEventListener('click', event => {
       hasOlder = page.more;
       drawMessages({ prepend:true });
       await loadReadTimes(stamp);
+    } else if (command === 'test-push') {
+      await api('push', { test:true });
+      if (stamp === view) note('test_push_wait');
     } else if (['enable','disable','repair-push'].includes(command)) {
-      await setPush(command !== 'disable');
+      await setPush(command !== 'disable', command === 'repair-push');
       if (stamp !== view) return;
       push.enabled = command !== 'disable';
       drawPush();

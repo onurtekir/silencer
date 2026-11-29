@@ -1,6 +1,6 @@
 import { adminRoute, groupCode, groupFor, isAdmin, validConversation } from './groups.js';
 import { photoRoute } from './photos.js';
-import { configurePush, notify, validEndpoint } from './push.js';
+import { configurePush, notify, notifyDevice, validEndpoint } from './push.js';
 
 const encoder = new TextEncoder();
 const SESSION_DAYS = 30;
@@ -332,7 +332,7 @@ async function route(request, env, ctx, url) {
     try { body = await bodyOf(request); } catch { return error('invalid', 400); }
   }
   const onMessage = (recipient, conversation, sender) => {
-    if (configurePush(env)) ctx.waitUntil(notify(q, env, recipient, conversation, sender)
+    if (configurePush(env)) ctx.waitUntil(notify(q, env, url.origin, recipient, conversation, sender)
       .catch(exception => console.error('Push delivery failed', exception.name)));
   };
   const photoContext = { q, db, env, request, url, peerAccess, json, error, onMessage };
@@ -442,6 +442,17 @@ async function route(request, env, ctx, url) {
     if (method === 'GET') {
       const row = await q('SELECT 1 FROM push_subscriptions WHERE device_id=? AND enabled=1', me.device).first();
       return json({ publicKey, enabled: Boolean(row) });
+    }
+    if (body.test === true) {
+      if (!publicKey) return error('push_config',503);
+      if (!await q('SELECT 1 FROM push_subscriptions WHERE device_id=? AND enabled=1',me.device).first()) {
+        return error('push_unavailable',409);
+      }
+      if (await limited(q,'push-test:' + me.device,60,2)) return error('rate',429);
+      ctx.waitUntil(new Promise(resolve => setTimeout(resolve,6000))
+        .then(() => notifyDevice(q,env,url.origin,me.device))
+        .catch(failure => console.error('Push test failed',failure.name)));
+      return json({ ok:true },202);
     }
     if (body.enabled === false) {
       await q('DELETE FROM push_subscriptions WHERE device_id=?', me.device).run();

@@ -77,6 +77,7 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   assert.equal((await bob('login', { username:renamed.toUpperCase(), password:shortPassword })).id, b.id);
   assert.equal((await bob('push')).enabled, false);
   await bob('push', { enabled:false });
+  await bob('push', { test:true }, 503);
 
   assert.deepEqual((await alice('search?q=' + renamed)).users, [{ username:renamed }]);
   await alice('request', { username:renamed });

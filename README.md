@@ -48,7 +48,7 @@ npx wrangler secret put VAPID_PRIVATE_KEY --name silencer
 npx wrangler secret put VAPID_SUBJECT --name silencer
 ```
 
-Push aboneliği, izin verilmiş ve geçerli oturumu olan cihazlarla sınırlıdır. Üretim doğrulamasında iki ayrı tarayıcı profili veya cihaz kullanıp bağlantıyı onaylayın. Bir alıcı cihazda bildirimleri açın ve uygulama arka plandayken diğer hesaptan mesaj gönderin. iOS ve Android’de bildirimin yalnızca Calc Pro başlığını gösterdiğini ve dokununca hesap makinesinin açıldığını kontrol edin.
+Push aboneliği, izin verilmiş ve geçerli oturumu olan cihazlarla sınırlıdır. Ayarlar’daki **Test bildirimi**, uygulamayı arka plana almak için altı saniye verir. Üretim doğrulamasında iki ayrı tarayıcı profili veya cihaz kullanıp bağlantıyı onaylayın. Bir alıcı cihazda bildirimleri açın ve uygulama arka plandayken diğer hesaptan mesaj gönderin. iOS ve Android’de bildirimin yalnızca Calc Pro başlığını gösterdiğini ve dokununca hesap makinesinin açıldığını kontrol edin.
 
 ## v0.2.1 kullanıcı grupları ve fotoğraflar
 
