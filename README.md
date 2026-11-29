@@ -70,3 +70,5 @@ npx wrangler secret put PHOTO_KEY --name silencer
 ```
 
 Yerel entegrasyon testinde izole Worker’a aynı değişken adlarıyla bir test parolası ve bir test fotoğraf anahtarı verin. Test komutuna `SILENCER_TEST_ADMIN_PASSWORD` değerini de ekleyin.
+
+Sohbette tek tik mesajın kaydedildiğini, çift tik alıcının uygulamasına ulaştığını, renkli çift tik sohbetin alıcı tarafından görüntülendiğini gösterir. iPhone ve iPad’de **Fotoğrafı kaydet** görseli açar. Fotoğrafa basılı tutarak sistemin Fotoğraflara Kaydet seçeneğini kullanabilirsiniz. Diğer tarayıcılarda düğme JPEG indirmesini başlatır. Bildirim sesi cihazın bildirim izinlerine ve ses ayarlarına bağlıdır. Gerekirse uygulama ayarlarından bildirimleri yeniden bağlayabilirsiniz.

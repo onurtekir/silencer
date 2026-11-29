@@ -41,21 +41,31 @@ export async function sendPhoto(file, conversation) {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'server');
 }
 
-export async function savePhoto(id) {
-  const response = await fetch('/api/photo?id=' + encodeURIComponent(id), { cache:'no-store' });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'server');
-  const file = new File([await response.blob()], 'Calc-Pro.jpg', { type:'image/jpeg' });
-  if (navigator.canShare?.({ files:[file] })) {
-    try { await navigator.share({ files:[file] }); return; }
-    catch (failure) {
-      if (failure.name === 'AbortError') return;
-      if (failure.name !== 'NotAllowedError') throw failure;
-    }
+export async function savePhoto(id, instructions, closeLabel) {
+  const path = '/api/photo?id=' + encodeURIComponent(id);
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'photo-preview';
+    const text = document.createElement('p');
+    text.textContent = instructions;
+    const image = new Image();
+    image.src = path;
+    image.alt = '';
+    const close = document.createElement('button');
+    close.textContent = closeLabel;
+    close.addEventListener('click', () => dialog.close());
+    dialog.append(text, image, close);
+    dialog.addEventListener('close', () => dialog.remove(), { once:true });
+    document.querySelector('#app').append(dialog);
+    dialog.showModal();
+    return;
   }
-  const url = URL.createObjectURL(file);
+  const response = await fetch(path, { cache:'no-store' });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'server');
+  const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = file.name;
+  link.download = 'Calc-Pro.jpg';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

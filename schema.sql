@@ -95,3 +95,12 @@ CREATE TABLE IF NOT EXISTS message_photos (
  message_id TEXT PRIMARY KEY REFERENCES messages(id),
  iv BLOB NOT NULL, encrypted BLOB NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_receipts (
+ conversation_id TEXT NOT NULL REFERENCES conversations(id),
+ user_id TEXT NOT NULL REFERENCES users(id),
+ delivered INTEGER NOT NULL DEFAULT 0,
+ read_cursor INTEGER NOT NULL DEFAULT 0 CHECK(read_cursor<=delivered),
+ PRIMARY KEY(conversation_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation_sender ON messages(conversation_id,sender_id);

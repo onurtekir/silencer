@@ -17,13 +17,20 @@ let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
 const adminCode = '2208666132';
 let groupLabel = '', adminGroup, adminThread, adminData = { rows:[] }, chatState = {};
+let acknowledged = { delivered:0, read:0 }, receiving = false;
 let lastTyping = 0, pickingPhoto = false;
 let busy = false, pendingSend = null, registration, authMode = 'login';
 
 const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
 const action = (name, label, id = '') =>
   `<button type="button" data-action="${name}" data-id="${esc(id)}">${t(label)}</button>`;
-const chatButton = peer => `<button type="button" data-action="chat" data-id="${esc(peer.id)}">${esc(peer.username)}</button>`;
+const timeOf = time => time ? new Intl.DateTimeFormat(preferences.lang, { hour:'numeric', minute:'2-digit' })
+  .format(new Date(time.replace(' ','T') + 'Z')) : '';
+const avatar = name => `<span class="avatar" aria-hidden="true">${esc(name.slice(0,2).toUpperCase())}</span>`;
+const chatButton = peer => `<button type="button" class="chat-row" aria-label="${esc(peer.username)}" data-action="chat" data-id="${esc(peer.id)}">
+  ${avatar(peer.username)}<span class="row-copy"><strong>${esc(peer.username)}</strong>
+  <small>${esc(peer.photo ? t('photo') : peer.preview || '')}</small></span>
+  <span class="row-meta"><small>${esc(timeOf(peer.latestAt))}</small>${peer.unread ? '<i></i>' : ''}</span></button>`;
 const header = (title, back, extra = '') =>
   `<header><button type="button" data-go="${back}" aria-label="${t('back')}">‹</button><strong>${esc(title)}</strong>${extra}</header>`;
 const field = (key, name, attrs = '') =>
@@ -106,8 +113,8 @@ function drawContacts() {
   const panel = document.querySelector('#contacts');
   if (!panel || !contacts) return;
   panel.innerHTML = `<h2>${t('contacts')}</h2>${rows(contacts.connections, peer =>
-    `<div class="contact">${chatButton(peer)}
-      ${action('remove','remove',peer.id)}${action('block','block',peer.id)}</div>`, 'empty')}
+    `<div class="chat-list-row">${chatButton(peer)}<details class="contact-menu"><summary aria-label="${t('options')}">⋯</summary>
+      ${action('remove','remove',peer.id)}${action('block','block',peer.id)}</details></div>`, 'empty')}
     <h2>${t('requests')}</h2>${rows(contacts.requests, request =>
       `<div class="contact"><strong>${esc(request.username)}</strong>
         ${request.incoming ? action('accept','accept',request.id) + action('reject','reject',request.id) +
@@ -144,6 +151,36 @@ async function loadAdmin(destination, stamp, before) {
   render();
 }
 
+function updateReceipts() {
+  for (const tick of app.querySelectorAll('[data-receipt]')) {
+    const cursor = Number(tick.dataset.receipt);
+    const state = cursor <= chatState.readCursor ? 'read' : cursor <= chatState.delivered ? 'delivered' : 'sent';
+    if (tick.classList.contains(state)) continue;
+    tick.className = 'receipt ' + state;
+    tick.textContent = state === 'sent' ? '✓' : '✓✓';
+    tick.title = t(state);
+    tick.setAttribute('aria-label',t(state));
+  }
+}
+
+async function acknowledge() {
+  const panel = document.querySelector('#messages');
+  if (!panel || document.hidden || receiving) return;
+  const incoming = items.findLast(message => message.sender !== account.id);
+  if (!incoming) return;
+  const read = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+  if (incoming.cursor <= (read ? acknowledged.read : acknowledged.delivered)) return;
+  const stamp = view;
+  receiving = true;
+  try {
+    await api('receipt', { conversation:selected.conversation, cursor:incoming.cursor, read });
+    if (stamp !== view) return;
+    acknowledged.delivered = Math.max(acknowledged.delivered,incoming.cursor);
+    if (read) acknowledged.read = Math.max(acknowledged.read,incoming.cursor);
+  } catch { /* Retry on the next poll. */ }
+  finally { receiving = false; }
+}
+
 function drawMessages(scrollBottom = false) {
   const panel = document.querySelector('#messages');
   if (!panel) return;
@@ -151,7 +188,10 @@ function drawMessages(scrollBottom = false) {
   const oldHeight = panel.scrollHeight;
   const oldTop = panel.scrollTop;
   panel.innerHTML = items.map(message =>
-    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${message.photo ? photoMarkup(message) : esc(message.text)}</div>`).join('');
+    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${message.photo ? photoMarkup(message) : `<span class="message-text">${esc(message.text)}</span>`}
+      <span class="bubble-meta">${esc(timeOf(message.created))}
+      ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span>` : ''}</span></div>`).join('');
+  updateReceipts();
   const earlier = document.querySelector('[data-action="older"]');
   earlier.hidden = !hasOlder;
   panel.scrollTop = scrollBottom || bottom ? panel.scrollHeight : oldTop +
@@ -161,6 +201,7 @@ function drawMessages(scrollBottom = false) {
 
 function render() {
   document.documentElement.lang = preferences.lang;
+  app.dataset.screen = screen;
   if (screen === 'calc') {
     app.innerHTML = `<header><div class="brand"><img src="/calc-icon-192.png" width="36" height="36" alt="">
       <div><strong>Calc Pro</strong><br><small>${t('scientific')}</small></div></div>
@@ -191,32 +232,34 @@ function render() {
       ${field('password','password',`type="password" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
       <button>${t(authMode)}</button></form>${action(change,change)}${goButton('activate','change_group')}${goButton('settings','settings')}${status()}`;
   } else if (screen === 'inbox') {
-    app.innerHTML = header(t('inbox'),'calc',goButton('settings','settings')) + `<form id="invite" class="settings">
+    app.innerHTML = header(t('inbox'),'calc',goButton('settings','settings')) + `<details class="settings-card"><summary>${t('invite')}</summary><form id="invite" class="settings">
       ${field('username','username',`pattern="${namePattern}" maxlength="32" autocapitalize="none"`)}
       <div class="toolbar"><button>${t('invite')}</button>${action('search','search')}</div>
-      </form><div id="search-results"></div><section id="contacts"></section>${status()}`;
+      </form><div id="search-results"></div></details><section id="contacts"></section>${status()}`;
     drawContacts();
   } else if (screen === 'chat') {
     app.innerHTML = header(selected.username,'inbox',goButton('calc','exit')) + `
       <small id="chat-state" aria-live="polite"></small>
-      <form id="mute" class="compact"><label for="mute-mode">${t('mute')}</label><select id="mute-mode" name="mode">
+      <details class="chat-options"><summary>${t('options')}</summary><form id="mute" class="compact"><label for="mute-mode">${t('mute')}</label><select id="mute-mode" name="mode">
         ${['off','public','private'].map(mode => `<option value="${mode}">${t('mute_' + mode)}</option>`).join('')}
-      </select><button>${t('save')}</button></form>
-      <div class="photo-options"><label>${t('gallery')}<input type="file" accept="image/*" data-photo></label>
-        <label>${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label></div>` + action('older','older') +
+      </select><button>${t('save')}</button></form></details>` + action('older','older') +
       `<div id="messages" role="log" aria-live="polite"></div><form id="send">
         <input name="text" aria-label="${t('write')}" placeholder="${t('write')}" autocomplete="off" maxlength="4000" required>
-        <button>${t('send')}</button></form>${status()}`;
+        <button>${t('send')}</button></form><div class="photo-options"><label>${t('gallery')}<input type="file" accept="image/*" data-photo></label>
+        <label>${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label></div>${status()}`;
     drawMessages(true);
     drawChatState();
+    app.querySelector('#messages').addEventListener('scroll', acknowledge, { passive:true });
   } else if (screen === 'settings') {
-    app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + `<form id="codes" class="settings">
+    app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + (account ? `<div class="profile-card">${avatar(account.username)}<span><strong>${esc(account.username)}</strong>
+      <small>${esc(account.group || groupLabel)}</small></span></div>` : '') +
+      `<details class="settings-card"><summary>${t('preferences')}</summary><form id="codes" class="settings">
       ${field('entry','entry',`maxlength="49" value="${esc(preferences.entry)}="`)}
       ${field('decoy','decoy',`maxlength="49" value="${esc(preferences.decoy)}="`)}
       <label for="language-select">${t('language')}</label><select id="language-select" name="lang"><option value="tr">Türkçe</option><option value="en">English</option></select>
-      <button>${t('save')}</button></form>${account ? `<form id="rename" class="settings">
+      <button>${t('save')}</button></form></details>${account ? `<details class="settings-card"><summary>${t('username')}</summary><form id="rename" class="settings">
         ${field('username','username',`pattern="${namePattern}" maxlength="32" value="${esc(account.username)}"`)}
-        <button>${t('save')}</button></form><h2>${t('notifications')}</h2><div id="push"></div>
+        <button>${t('save')}</button></form></details><details class="settings-card"><summary>${t('notifications')}</summary><div id="push"></div></details>
         ${action('logout','logout')}` : ''}${goButton('activate','change_group')}${status()}`;
     document.querySelector('select').value = preferences.lang;
     drawPush();
@@ -229,7 +272,7 @@ function drawPush() {
   if (!push) panel.textContent = t('loading');
   else if (!push.publicKey && !push.enabled) panel.textContent = t('push_config');
   else if (!push.enabled && (!('PushManager' in window) || !('Notification' in window))) panel.textContent = t('push_unavailable');
-  else panel.innerHTML = push.enabled ? action('disable','disable') : action('enable','enable');
+  else panel.innerHTML = push.enabled ? action('disable','disable') + action('repair-push','repair_push') : action('enable','enable');
 }
 
 function forgetSession() {
@@ -259,6 +302,7 @@ async function navigate(destination) {
       const user = await api('me');
       if (stamp !== view) return;
       account = user;
+      restorePush(user.id);
       render();
     }
     if (destination === 'settings' && account) {
@@ -319,11 +363,14 @@ async function refresh(stamp = view) {
       if (stamp !== view) return;
       chatState = page.state;
       drawChatState();
+      updateReceipts();
       if (!latest) hasOlder = page.more;
       if (page.messages.length) {
         items = [...items, ...page.messages];
         drawMessages(!latest);
       }
+      await acknowledge();
+      if (stamp !== view) return;
       if (latest && page.more) {
         clearTimeout(pollingTimer);
         pollingTimer = setTimeout(() => refresh(stamp).catch(() => schedule()), 0);
@@ -335,6 +382,19 @@ async function refresh(stamp = view) {
     polling = false;
     if (stamp !== view) schedule();
   }
+}
+
+let restoredAccount;
+async function restorePush(id) {
+  if (restoredAccount === id || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  restoredAccount = id;
+  try {
+    const worker = await registration;
+    const subscription = await worker?.pushManager?.getSubscription();
+    if (subscription && account?.id === id) {
+      await api('push', { enabled:true, restore:true, subscription:subscription.toJSON() });
+    }
+  } catch { restoredAccount = null; }
 }
 
 async function setPush(enabled) {
@@ -405,6 +465,7 @@ app.addEventListener('click', event => {
     selected = contacts.connections.find(peer => peer.id === id);
     if (!selected) return;
     items = []; hasOlder = false; pendingSend = null; chatState = {}; lastTyping = 0;
+    acknowledged = { delivered:0, read:0 };
     navigate('chat');
     return;
   }
@@ -432,7 +493,7 @@ app.addEventListener('click', event => {
       note('saved');
       await refresh(stamp);
     } else if (command === 'save-photo') {
-      await savePhoto(id);
+      await savePhoto(id, t('photo_ios'), t('close'));
     } else if (command === 'logout') {
       await api('logout', {});
       if (stamp !== view) return;
@@ -446,10 +507,10 @@ app.addEventListener('click', event => {
       hasOlder = page.more;
       document.querySelector('#messages').dataset.prepend = 'true';
       drawMessages();
-    } else if (command === 'enable' || command === 'disable') {
-      await setPush(command === 'enable');
+    } else if (['enable','disable','repair-push'].includes(command)) {
+      await setPush(command !== 'disable');
       if (stamp !== view) return;
-      push.enabled = command === 'enable';
+      push.enabled = command !== 'disable';
       drawPush();
       note('saved');
     } else {
@@ -500,6 +561,8 @@ app.addEventListener('submit', event => {
       const user = await api(authMode, fields);
       if (stamp !== view) return;
       account = user;
+      restoredAccount = null;
+      restorePush(user.id);
       navigate('inbox');
     } else if (form.id === 'invite') {
       await api('request', fields);

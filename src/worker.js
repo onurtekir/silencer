@@ -100,8 +100,16 @@ async function authenticate(q, db, path, body, request, ctx) {
   const device = crypto.randomUUID();
   const tokenHash = await hash(token);
   const previous = userToken(request);
-  if (previous) await q('UPDATE devices SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=?', await hash(previous)).run();
-  await q('INSERT INTO devices(id,user_id,token_hash) VALUES(?,?,?)', device, user.id, tokenHash).run();
+  const sessions = [q('INSERT INTO devices(id,user_id,token_hash) VALUES(?,?,?)', device, user.id, tokenHash)];
+  if (previous) {
+    const previousHash = await hash(previous);
+    sessions.push(
+      q(`UPDATE push_subscriptions SET device_id=? WHERE device_id IN
+        (SELECT id FROM devices WHERE token_hash=? AND user_id=?)`, device, previousHash, user.id),
+      q('UPDATE devices SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=?', previousHash)
+    );
+  }
+  await db.batch(sessions);
   return json({ id: user.id, username: user.username, group:group.label }, 200, {
     'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400)
   });
@@ -121,10 +129,28 @@ const peerAccess = `SELECT other.user_id FROM conversation_members mine
     (b.user_id=other.user_id AND b.blocked_user_id=mine.user_id))`;
 
 async function connections(q, db, id, group) {
-  const [contacts, requests, blocks] = await db.batch([
+  const [, contacts, requests, blocks] = await db.batch([
+    q(`INSERT INTO chat_receipts(conversation_id,user_id,delivered)
+      SELECT m.conversation_id,?,max(m.rowid) FROM connections c
+      JOIN group_profiles u ON u.user_id=c.connected_user_id AND u.group_id=?
+      JOIN messages m ON m.conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
+        AND m.sender_id=c.connected_user_id
+      LEFT JOIN chat_receipts r ON r.conversation_id=m.conversation_id AND r.user_id=c.user_id
+      WHERE c.user_id=? AND m.rowid>coalesce(r.delivered,0)
+      GROUP BY m.conversation_id
+      ON CONFLICT(conversation_id,user_id) DO UPDATE SET delivered=max(delivered,excluded.delivered)`, id,group,id),
     q(`SELECT u.user_id AS id,u.username, min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
-      AS conversation FROM connections c JOIN group_profiles u ON u.user_id=c.connected_user_id AND u.group_id=?
-      WHERE c.user_id=? ORDER BY u.username COLLATE NOCASE`, group,id),
+      AS conversation, m.created_at AS latestAt, m.ciphertext AS preview,
+      EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo,
+      EXISTS(SELECT 1 FROM messages n WHERE n.conversation_id=r.conversation_id AND n.sender_id=u.user_id
+        AND n.rowid>r.read_cursor) AS unread
+      FROM connections c
+      LEFT JOIN chat_receipts r ON r.conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
+        AND r.user_id=c.user_id
+      LEFT JOIN messages m ON m.rowid=(SELECT max(rowid) FROM messages
+        WHERE conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id))
+      JOIN group_profiles u ON u.user_id=c.connected_user_id AND u.group_id=?
+      WHERE c.user_id=? ORDER BY m.rowid DESC,u.username COLLATE NOCASE`, group,id),
     q(`SELECT r.id,u.user_id AS peer,u.username,r.receiver_id=? AS incoming FROM connection_requests r
       JOIN group_profiles u ON u.user_id=CASE WHEN r.sender_id=? THEN r.receiver_id ELSE r.sender_id END AND u.group_id=?
       WHERE (r.sender_id=? OR r.receiver_id=?) AND r.status='pending' ORDER BY r.created_at DESC`, id,id,group,id,id),
@@ -206,20 +232,22 @@ async function messages(q, url, method, body, me, onMessage) {
       SELECT access.user_id AS peer,m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,
         m.created_at AS created, EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo,
         (SELECT MAX(d.last_seen) FROM devices d WHERE d.user_id=access.user_id) AS lastSeen,
+        COALESCE(receipt.delivered,0) AS delivered, COALESCE(receipt.read_cursor,0) AS readCursor,
         COALESCE(peer_state.typing_until>unixepoch(),0) AS typing,
         COALESCE(peer_state.mute='public',0) AS peerMuted, COALESCE(my_state.mute,'off') AS mute
       FROM access
       LEFT JOIN chat_preferences peer_state ON peer_state.conversation_id=? AND peer_state.user_id=access.user_id
       LEFT JOIN chat_preferences my_state ON my_state.conversation_id=? AND my_state.user_id=?
+      LEFT JOIN chat_receipts receipt ON receipt.conversation_id=? AND receipt.user_id=access.user_id
       LEFT JOIN messages m ON m.conversation_id=? ${bound}
-      ORDER BY m.rowid ${direction} LIMIT 51`, conversation, me, conversation, conversation, me, conversation,
+      ORDER BY m.rowid ${direction} LIMIT 51`, conversation, me, conversation, conversation, me, conversation, conversation,
       ...(cursor === null ? [] : [Number(cursor)])).all();
     if (!results.length) return error('not_found', 404);
-    const { lastSeen, typing, peerMuted, mute } = results[0];
-    const items = results.filter(row => row.id).map(({ peer, lastSeen, typing, peerMuted, mute, ...row }) => row);
+    const { lastSeen, typing, peerMuted, mute, delivered, readCursor } = results[0];
+    const items = results.filter(row => row.id).map(({ peer, lastSeen, typing, peerMuted, mute, delivered, readCursor, ...row }) => row);
     const more = items.length > 50;
     const page = items.slice(0, 50);
-    return json({ messages: after === null ? page.reverse() : page, more, state:{ lastSeen, typing, peerMuted, mute } });
+    return json({ messages: after === null ? page.reverse() : page, more, state:{ lastSeen, typing, peerMuted, mute, delivered, readCursor } });
   }
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text || text.length > 4000 || typeof body.id !== 'string' || !identifier.test(body.id)) return error('invalid', 400);
@@ -249,7 +277,7 @@ async function route(request, env, ctx, url) {
   const getRoutes = ['me', 'connections', 'messages', 'push', 'activate', 'search', 'photo',
     'admin-groups', 'admin-conversations', 'admin-messages', 'admin-photo'];
   const postRoutes = ['register', 'login', 'rename', 'logout', 'request', 'respond',
-    'cancel', 'remove', 'block', 'unblock', 'messages', 'push', 'activate', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'admin-groups'];
+    'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'activate', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'admin-groups'];
   if (![...getRoutes, ...postRoutes].includes(path)) return error('not_found', 404);
   if (!(method === 'GET' && getRoutes.includes(path) || method === 'POST' && postRoutes.includes(path))) {
     return error('method', 405);
@@ -305,6 +333,20 @@ async function route(request, env, ctx, url) {
   if (path === 'me') return json({ id:me.id, username:me.username, group:me.group_label });
   if (path === 'connections') return connections(q, db, me.id, me.group_id);
   if (path === 'messages') return messages(q, url, method, body, me.id, onMessage);
+  if (path === 'receipt') {
+    const { conversation, cursor, read } = body;
+    if (!validConversation(conversation) || !Number.isSafeInteger(cursor) || cursor < 1 || typeof read !== 'boolean') {
+      return error('invalid', 400);
+    }
+    const saved = await q(`INSERT INTO chat_receipts(conversation_id,user_id,delivered,read_cursor)
+      SELECT ?,?,m.rowid,CASE WHEN ? THEN m.rowid ELSE 0 END FROM messages m
+      JOIN (${peerAccess}) peer ON peer.user_id=m.sender_id
+      WHERE m.conversation_id=? AND m.rowid=?
+      ON CONFLICT(conversation_id,user_id) DO UPDATE SET delivered=max(delivered,excluded.delivered),
+        read_cursor=max(read_cursor,excluded.read_cursor) RETURNING delivered`,
+      conversation, me.id, Number(read), conversation, me.id, conversation, cursor).first();
+    return saved ? json({ ok:true }) : error('not_found', 404);
+  }
   if (path === 'photo') return photoRoute({ ...photoContext, me:me.id });
   if (path === 'search') {
     const term = username(url.searchParams.get('q'));
@@ -351,6 +393,13 @@ async function route(request, env, ctx, url) {
     if (body.enabled !== true || typeof endpoint !== 'string' || endpoint.length > 2048 ||
         !validEndpoint(endpoint) || !/^[A-Za-z0-9_-]{87}$/.test(keys?.p256dh || '') ||
         !/^[A-Za-z0-9_-]{22}$/.test(keys?.auth || '')) return error('invalid', 400);
+    if (body.restore === true) {
+      const restored = await q(`UPDATE push_subscriptions SET device_id=? WHERE endpoint=?
+        AND p256dh=? AND auth=? AND enabled=1 AND device_id IN
+          (SELECT id FROM devices WHERE user_id=? AND (id=? OR revoked_at IS NOT NULL OR created_at<=datetime('now','-30 days')))
+        RETURNING id`, me.device, endpoint, keys.p256dh, keys.auth, me.id, me.device).first();
+      return json({ ok:true, restored:Boolean(restored) });
+    }
     await db.batch([
       q('DELETE FROM push_subscriptions WHERE device_id=?', me.device),
       q(`INSERT INTO push_subscriptions(id,device_id,endpoint,p256dh,auth)

@@ -48,7 +48,7 @@ export async function notify(q, env, recipient, conversation, sender) {
     if (!tokens.has(audience)) tokens.set(audience, token(audience));
     const response = await fetch(row.endpoint, {
       method: 'POST', redirect: 'manual', headers: {
-        TTL: '300', Authorization: `vapid t=${await tokens.get(audience)}, k=${env.VAPID_PUBLIC_KEY}`
+        TTL: '300', Urgency:'high', Authorization: `vapid t=${await tokens.get(audience)}, k=${env.VAPID_PUBLIC_KEY}`
       }
     });
     await response.body?.cancel();

@@ -109,6 +109,17 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   assert.equal(received.messages.length, 1);
   assert.equal(received.messages[0].text, first.text);
   const cursor = received.messages[0].cursor;
+  assert.equal((await alice(conversationURL(conversation))).state.delivered, 0);
+  await outsider('receipt', { conversation, cursor, read:true }, 404);
+  await alice('receipt', { conversation, cursor, read:true }, 404);
+  assert.equal((await bob('connections')).connections[0].unread, 1);
+  const delivered = (await alice(conversationURL(conversation))).state;
+  assert.equal(delivered.delivered, cursor);
+  assert.equal(delivered.readCursor, 0);
+  await bob('receipt', { conversation, cursor, read:true });
+  await bob('receipt', { conversation, cursor, read:false });
+  assert.equal((await alice(conversationURL(conversation))).state.readCursor, cursor);
+  assert.equal((await bob('connections')).connections[0].unread, 0);
   const reply = { conversation, id:crypto.randomUUID(), text:'Hello, Alice!' };
   await bob('messages', reply, 201);
   assert.equal((await alice(conversationURL(conversation, '&after=' + cursor))).messages[0].text, reply.text);

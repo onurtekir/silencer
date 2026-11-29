@@ -1,4 +1,5 @@
 const tr = {
+  options:'Seçenekler', preferences:'Giriş kodları ve dil', sent:'Gönderildi', delivered:'Ulaştı', read:'Okundu', repair_push:'Bildirimleri yeniden bağla', close:'Kapat', photo_ios:'Fotoğrafa basılı tutup Fotoğraflara Kaydet seçeneğini kullanın.',
   admin:"Yönetim",
   activate:"Grubu etkinleştir",
   groups:"Kullanıcı grupları",
@@ -48,6 +49,7 @@ const tr = {
 };
 
 const en = {
+  options:'Options', preferences:'Entry codes and language', sent:'Sent', delivered:'Delivered', read:'Read', repair_push:'Reconnect notifications', close:'Close', photo_ios:'Touch and hold the image, then choose Save to Photos.',
   admin:"Administration",
   activate:"Activate group",
   groups:"User groups",
