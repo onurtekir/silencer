@@ -57,9 +57,10 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   assert.equal((await alice('activate')).label, 'North');
   await alice('connections', undefined, 401);
   await alice('register', { username:aliceName, password }, 403, 'https://another-origin.example');
-  await alice('register', { username:aliceName, password:'short' }, 400);
+  await alice('register', { username:aliceName, password:'' }, 400);
   const a = await alice('register', { username:aliceName, password });
-  const b = await bob('register', { username:bobName, password });
+  const shortPassword = '1234';
+  const b = await bob('register', { username:bobName, password:shortPassword });
   await outsider('register', { username:aliceName.toUpperCase(), password }, 409);
   await outsider('activate', { code:otherCode });
   const sameName = await outsider('register', { username:aliceName.toUpperCase(), password });
@@ -72,7 +73,7 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   await bob('logout', {});
   await bob('me', undefined, 401);
   await bob('login', { username:renamed, password:'wrong password here' }, 401);
-  assert.equal((await bob('login', { username:renamed.toUpperCase(), password })).id, b.id);
+  assert.equal((await bob('login', { username:renamed.toUpperCase(), password:shortPassword })).id, b.id);
   assert.equal((await bob('push')).enabled, false);
   await bob('push', { enabled:false });
 

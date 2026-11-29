@@ -73,7 +73,7 @@ async function authenticate(q, db, path, body, request, ctx) {
     'DELETE FROM rate_limits WHERE expires < unixepoch() - 86400').run().catch(() => {}));
   const password = body.password;
   if (!usernamePattern.test(name) || typeof password !== 'string' ||
-      password.length < 12 || password.length > 128) return error('credentials_format', 400);
+      password.length === 0 || password.length > 128) return error('credentials_format', 400);
   const group = await groupFor(q, hash, groupCookie(request));
   if (!group) return error('group_required', 403);
   let user;

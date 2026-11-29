@@ -6,7 +6,7 @@ Calc Pro, kurulabilir bir bilimsel hesap makinesi ve onaylı bağlantılar aras�
 
 - Uygulama hesap makinesiyle açılır. Varsayılan `0+0=` giriş kodu, hesap ve sohbet ekranını açar. `0+1=` boş sohbet ekranını açar.
 - Sohbet ayarlarında giriş kodlarını ve dili değiştirebilirsiniz. Bu tercihler aynı tarayıcı profili veya PWA kurulumu içinde saklanır.
-- Hesap açarken 3–32 karakterlik benzersiz bir kod adı ve 12–128 karakterlik bir parola girin. Kod adları büyük-küçük harf duyarsızdır ve ayarlardan değiştirilebilir.
+- Hesap açarken 3–32 karakterlik benzersiz bir kod adı ve en fazla 128 karakterlik bir parola girin. Kod adları büyük-küçük harf duyarsızdır ve ayarlardan değiştirilebilir.
 - Kod adıyla bağlantı isteği gönderin. Alıcı isteği onaylayınca iki taraf da sohbet edebilir. İsteği reddedebilir veya geri çekebilir, bağlantıyı silebilir ya da kişiyi engelleyebilirsiniz. Bağlantı silinince iki tarafın erişimi kapanır. Yeniden bağlantı onaylanırsa eski mesajlar tekrar görüntülenir.
 - Android’de desteklenen tarayıcıdan PWA’yı kurun. iOS ve iPadOS 16.4 veya üstünde uygulamayı Ana Ekran’a ekleyin ve oradan açın. Bildirimleri her cihazda sohbet ayarlarından açın. Bildirimde yalnızca Calc Pro başlığı yer alır. Bildirime dokununca hesap makinesi açılır.
 

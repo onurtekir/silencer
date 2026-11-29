@@ -188,7 +188,7 @@ function render() {
     const change = authMode === 'login' ? 'register' : 'login';
     app.innerHTML = header(t(authMode),'calc') + `<small>${esc(groupLabel)}</small><form id="auth" class="settings">
       ${field('username','username',`pattern="${namePattern}" minlength="3" maxlength="32" autocomplete="username" autocapitalize="none"`)}
-      ${field('password','password',`type="password" minlength="12" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
+      ${field('password','password',`type="password" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
       <button>${t(authMode)}</button></form>${action(change,change)}${goButton('activate','change_group')}${goButton('settings','settings')}${status()}`;
   } else if (screen === 'inbox') {
     app.innerHTML = header(t('inbox'),'calc',goButton('settings','settings')) + `<form id="invite" class="settings">
