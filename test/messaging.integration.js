@@ -48,8 +48,9 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   const code = suiteGroup(name());
   const otherCode = suiteGroup(name());
   const group = await admin('admin-groups', { code, label:'North' }, 201);
-  await admin('admin-groups', { code:otherCode, label:'South' }, 201);
-  assert.equal((await admin('admin-groups')).groups.some(row => row.id === group.id), true);
+  const otherGroup = await admin('admin-groups', { code:otherCode, label:'South' }, 201);
+  const emptyGroup = (await admin('admin-groups')).groups.find(row => row.id === group.id);
+  assert.deepEqual(emptyGroup, { id:group.id, label:'North', active:1, members:0, chats:0, recentMessages:0 });
   await alice('activate', undefined, 403);
   await alice('activate', { code:'not-a-real-code' }, 400);
   await alice('register', { username:aliceName, password }, 403);
@@ -116,7 +117,15 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   const delivered = (await alice(conversationURL(conversation))).state;
   assert.equal(delivered.delivered, cursor);
   assert.equal(delivered.readCursor, 0);
+  const readTimes = 'read-times?conversation=' + encodeURIComponent(conversation) + '&from=' + cursor + '&to=' + cursor;
+  assert.deepEqual((await alice(readTimes)).ranges, []);
+  await outsider(readTimes, undefined, 404);
   await bob('receipt', { conversation, cursor, read:true });
+  const firstRead = (await alice(readTimes)).ranges[0];
+  assert.equal(firstRead.through, cursor);
+  assert.match(firstRead.readAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  await bob('receipt', { conversation, cursor, read:true });
+  assert.deepEqual((await alice(readTimes)).ranges, [firstRead]);
   await bob('receipt', { conversation, cursor, read:false });
   assert.equal((await alice(conversationURL(conversation))).state.readCursor, cursor);
   assert.equal((await bob('connections')).connections[0].unread, 0);
@@ -157,7 +166,14 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   await alice('admin-photo?id=' + photoId, undefined, 401);
   assert.deepEqual(await admin('admin-photo?id=' + photoId), jpeg);
   assert.equal((await bob(conversationURL(conversation))).messages.at(-1).photo, 1);
-  assert.equal((await admin('admin-conversations?group=' + group.id)).conversations[0].id, conversation);
+  const overview = (await admin('admin-groups')).groups;
+  assert.deepEqual(overview.find(row => row.id === group.id),
+    { id:group.id, label:'North', active:1, members:2, chats:1, recentMessages:53 });
+  assert.deepEqual(overview.find(row => row.id === otherGroup.id),
+    { id:otherGroup.id, label:'South', active:1, members:1, chats:0, recentMessages:0 });
+  const adminChat = (await admin('admin-conversations?group=' + group.id)).conversations[0];
+  assert.equal(adminChat.id, conversation);
+  assert.match(adminChat.latestAt, /^\d{4}-\d{2}-\d{2}/);
   const review = await admin('admin-messages?conversation=' + encodeURIComponent(conversation));
   assert.equal(review.messages.at(-1).id, photoId);
   await admin('admin-logout', {});

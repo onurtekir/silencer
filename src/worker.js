@@ -274,7 +274,7 @@ async function route(request, env, ctx, url) {
     await q('SELECT 1 FROM user_groups LIMIT 1').first();
     return json({ ok: true, version: '0.2.2' });
   }
-  const getRoutes = ['me', 'connections', 'messages', 'push', 'activate', 'search', 'photo',
+  const getRoutes = ['me', 'connections', 'messages', 'read-times', 'push', 'activate', 'search', 'photo',
     'admin-groups', 'admin-conversations', 'admin-messages', 'admin-photo'];
   const postRoutes = ['register', 'login', 'rename', 'logout', 'request', 'respond',
     'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'activate', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'admin-groups'];
@@ -333,6 +333,20 @@ async function route(request, env, ctx, url) {
   if (path === 'me') return json({ id:me.id, username:me.username, group:me.group_label });
   if (path === 'connections') return connections(q, db, me.id, me.group_id);
   if (path === 'messages') return messages(q, url, method, body, me.id, onMessage);
+  if (path === 'read-times') {
+    const conversation = url.searchParams.get('conversation');
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    if (!validConversation(conversation) || !/^[0-9]{1,15}$/.test(from || '') ||
+        !/^[0-9]{1,15}$/.test(to || '') || Number(from)>Number(to)) return error('invalid', 400);
+    const { results } = await q(`WITH peer AS (${peerAccess})
+      SELECT event.through_cursor AS through, event.after_cursor AS after, event.read_at AS readAt
+      FROM peer LEFT JOIN chat_read_events event ON event.conversation_id=? AND event.user_id=peer.user_id
+        AND event.through_cursor>=? AND event.after_cursor<?
+      ORDER BY event.through_cursor`, conversation, me.id, conversation, Number(from), Number(to)).all();
+    if (!results.length) return error('not_found', 404);
+    return json({ ranges:results.filter(row => row.readAt) });
+  }
   if (path === 'receipt') {
     const { conversation, cursor, read } = body;
     if (!validConversation(conversation) || !Number.isSafeInteger(cursor) || cursor < 1 || typeof read !== 'boolean') {

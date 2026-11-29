@@ -1,4 +1,5 @@
 const tr = {
+  admin_overview:'Genel bakış', admin_members:'Üye', admin_chats:'Sohbet', admin_recent:'Son 24 saatte mesaj', admin_group_create:'Grup oluştur', admin_active:'Etkin', admin_inactive:'Kod bekliyor', admin_view_chats:'Sohbetleri görüntüle', admin_view_chat:'Sohbeti aç', admin_last_message:'Son mesaj', admin_no_messages:'Henüz mesaj yok',
   options:'Seçenekler', preferences:'Giriş kodları ve dil', sent:'Gönderildi', delivered:'Ulaştı', read:'Okundu', repair_push:'Bildirimleri yeniden bağla', close:'Kapat', photo_ios:'Fotoğrafa basılı tutup Fotoğraflara Kaydet seçeneğini kullanın.',
   admin:"Yönetim",
   activate:"Grubu etkinleştir",
@@ -49,6 +50,7 @@ const tr = {
 };
 
 const en = {
+  admin_overview:'Overview', admin_members:'Members', admin_chats:'Chats', admin_recent:'Messages in the last 24 hours', admin_group_create:'Create group', admin_active:'Active', admin_inactive:'Awaiting code', admin_view_chats:'View chats', admin_view_chat:'Open chat', admin_last_message:'Last message', admin_no_messages:'No messages yet',
   options:'Options', preferences:'Entry codes and language', sent:'Sent', delivered:'Delivered', read:'Read', repair_push:'Reconnect notifications', close:'Close', photo_ios:'Touch and hold the image, then choose Save to Photos.',
   admin:"Administration",
   activate:"Activate group",

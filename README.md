@@ -57,6 +57,7 @@ Push aboneliği, izin verilmiş ve geçerli oturumu olan cihazlarla sınırlıd�
 - Önceden kayıtlı hesaplar ve sohbetler mevcut hesaplar grubuna alınır. Önce yönetici panelinde bu gruba bir etkinleştirme kodu tanımlayın, ardından mevcut kullanıcılara verin. Kullanıcıların kod adları ve parolaları geçerli kalır.
 - Sohbette yazma durumu ve son görülme saati gösterilir. Açık ve özel sessize alma, o görüşmeye ait push bildirimlerini durdurur. Açık mod diğer kişiye görünür. Özel mod yalnızca seçimi yapan kişiye görünür.
 - Galeri ve kamera fotoğrafları uygulamada JPEG’e dönüştürülür. Worker, fotoğrafları D1’e AES-256-GCM ile şifreli kaydeder. Alınan dosya yalnızca yetkili oturumda açılır ve kullanıcı kaydetmeyi seçerse cihazın paylaşım veya indirme ekranı kullanılır.
+- Yönetim paneli genel ve grup bazında üye, sohbet ve son 24 saatte gönderilen mesaj sayılarını gösterir. Grup kartından konuşmalara ve son mesaj saatine erişebilirsiniz.
 - Etkinleştirme ekranı, yetkili yöneticilerin grup konuşmalarını inceleyebileceğini belirtir. Yönetici görüntülemeleri D1’de denetim kaydına yazılır ve sohbet üyelerine görüntüleme bildirimi gönderilmez.
 
 Yayınlamadan önce, mevcut Worker üzerinde iki ek secret tanımlayın.
@@ -71,4 +72,4 @@ npx wrangler secret put PHOTO_KEY --name silencer
 
 Yerel entegrasyon testinde izole Worker’a aynı değişken adlarıyla bir test parolası ve bir test fotoğraf anahtarı verin. Test komutuna `SILENCER_TEST_ADMIN_PASSWORD` değerini de ekleyin.
 
-Sohbette tek tik mesajın kaydedildiğini, çift tik alıcının uygulamasına ulaştığını, renkli çift tik sohbetin alıcı tarafından görüntülendiğini gösterir. iPhone ve iPad’de **Fotoğrafı kaydet** görseli açar. Fotoğrafa basılı tutarak sistemin Fotoğraflara Kaydet seçeneğini kullanabilirsiniz. Diğer tarayıcılarda düğme JPEG indirmesini başlatır. Bildirim sesi cihazın bildirim izinlerine ve ses ayarlarına bağlıdır. Gerekirse uygulama ayarlarından bildirimleri yeniden bağlayabilirsiniz.
+Sohbette tek tik mesajın kaydedildiğini, çift tik alıcının uygulamasına ulaştığını, renkli çift tik sohbetin alıcı tarafından görüntülendiğini gösterir. İlk okunma zamanı kaydedilmişse tikin altında cihazın saat diliminde tarih ve 24 saatlik saat görünür. iPhone ve iPad’de **Fotoğrafı kaydet** görseli açar. Fotoğrafa basılı tutarak sistemin Fotoğraflara Kaydet seçeneğini kullanabilirsiniz. Diğer tarayıcılarda düğme JPEG indirmesini başlatır. Bildirim sesi cihazın bildirim izinlerine ve ses ayarlarına bağlıdır. Gerekirse uygulama ayarlarından bildirimleri yeniden bağlayabilirsiniz.

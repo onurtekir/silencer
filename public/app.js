@@ -17,6 +17,7 @@ let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
 const adminCode = '2208666132';
 let groupLabel = '', adminGroup, adminThread, adminData = { rows:[] }, chatState = {};
+let readRanges = [], readRangeKey = '';
 let acknowledged = { delivered:0, read:0 }, receiving = false;
 let lastTyping = 0, pickingPhoto = false;
 let busy = false, pendingSend = null, registration, authMode = 'login';
@@ -24,8 +25,10 @@ let busy = false, pendingSend = null, registration, authMode = 'login';
 const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
 const action = (name, label, id = '') =>
   `<button type="button" data-action="${name}" data-id="${esc(id)}">${t(label)}</button>`;
-const timeOf = time => time ? new Intl.DateTimeFormat(preferences.lang, { hour:'numeric', minute:'2-digit' })
-  .format(new Date(time.replace(' ','T') + 'Z')) : '';
+const timeOf = (time, withDate = false) => time ? new Intl.DateTimeFormat(preferences.lang, {
+  ...(withDate ? { year:'numeric',month:'2-digit',day:'2-digit' } : {}),
+  hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+}).format(new Date(time.replace(' ','T') + 'Z')) : '';
 const avatar = name => `<span class="avatar" aria-hidden="true">${esc(name.slice(0,2).toUpperCase())}</span>`;
 const chatButton = peer => `<button type="button" class="chat-row" aria-label="${esc(peer.username)}" data-action="chat" data-id="${esc(peer.id)}">
   ${avatar(peer.username)}<span class="row-copy"><strong>${esc(peer.username)}</strong>
@@ -130,8 +133,7 @@ const photoMarkup = (message, admin = false) => `<img class="chat-photo" loading
 function drawChatState() {
   const output = document.querySelector('#chat-state');
   if (!output) return;
-  const seen = chatState.lastSeen ? new Intl.DateTimeFormat(preferences.lang, { dateStyle:'short', timeStyle:'short' })
-    .format(new Date(chatState.lastSeen.replace(' ','T') + 'Z')) : t('none');
+  const seen = chatState.lastSeen ? timeOf(chatState.lastSeen, true) : t('none');
   output.textContent = [chatState.typing ? t('typing') : t('last_seen') + ' ' + seen,
     chatState.peerMuted ? t('peer_muted') : ''].filter(Boolean).join(' · ');
   const selector = document.querySelector('#mute select');
@@ -155,12 +157,31 @@ function updateReceipts() {
   for (const tick of app.querySelectorAll('[data-receipt]')) {
     const cursor = Number(tick.dataset.receipt);
     const state = cursor <= chatState.readCursor ? 'read' : cursor <= chatState.delivered ? 'delivered' : 'sent';
-    if (tick.classList.contains(state)) continue;
+    const readAt = state === 'read' && readRanges.find(range => range.after<cursor && range.through>=cursor)?.readAt;
+    const label = readAt ? t('read') + ' · ' + timeOf(readAt, true) : t(state);
+    if (tick.title === label) continue;
     tick.className = 'receipt ' + state;
     tick.textContent = state === 'sent' ? '✓' : '✓✓';
-    tick.title = t(state);
-    tick.setAttribute('aria-label',t(state));
+    tick.title = label;
+    tick.setAttribute('aria-label',label);
+    const detail = tick.nextElementSibling;
+    detail.textContent = readAt ? label : '';
+    detail.hidden = !readAt;
   }
+}
+
+async function loadReadTimes(stamp) {
+  const from = items[0]?.cursor;
+  const to = Math.min(items.at(-1)?.cursor || 0, chatState.readCursor || 0);
+  if (!from || from > to) return;
+  const conversation = selected.conversation;
+  const key = conversation + '/' + from + '/' + to;
+  if (readRangeKey === key) return;
+  const value = await api('read-times?conversation=' + encodeURIComponent(conversation) + '&from=' + from + '&to=' + to);
+  if (stamp !== view) return;
+  readRanges = value.ranges;
+  readRangeKey = key;
+  updateReceipts();
 }
 
 async function acknowledge() {
@@ -190,7 +211,7 @@ function drawMessages(scrollBottom = false) {
   panel.innerHTML = items.map(message =>
     `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${message.photo ? photoMarkup(message) : `<span class="message-text">${esc(message.text)}</span>`}
       <span class="bubble-meta">${esc(timeOf(message.created))}
-      ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span>` : ''}</span></div>`).join('');
+      ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span><span class="read-detail" hidden></span>` : ''}</span></div>`).join('');
   updateReceipts();
   const earlier = document.querySelector('[data-action="older"]');
   earlier.hidden = !hasOlder;
@@ -220,7 +241,7 @@ function render() {
     app.innerHTML = header(t('inbox'),'calc') + `<p>${t('loading')}</p>` + status();
   } else if (screen.startsWith('admin')) {
     app.innerHTML = adminView({ screen, group:adminGroup, thread:adminThread, data:adminData,
-      t, esc, action, header, field, photo:photoMarkup }) + status();
+      t, esc, action, header, field, photo:photoMarkup, timeOf, numberOf: value => new Intl.NumberFormat(preferences.lang).format(value) }) + status();
   } else if (screen === 'activate') {
     app.innerHTML = header(t('activate'),'calc') + `<form id="activate" class="settings">
       ${field('group_code','code','type="password" minlength="6" maxlength="64" autocomplete="off" autocapitalize="none"')}
@@ -369,6 +390,8 @@ async function refresh(stamp = view) {
         items = [...items, ...page.messages];
         drawMessages(!latest);
       }
+      await loadReadTimes(stamp);
+      if (stamp !== view) return;
       await acknowledge();
       if (stamp !== view) return;
       if (latest && page.more) {
@@ -466,6 +489,7 @@ app.addEventListener('click', event => {
     if (!selected) return;
     items = []; hasOlder = false; pendingSend = null; chatState = {}; lastTyping = 0;
     acknowledged = { delivered:0, read:0 };
+    readRanges = []; readRangeKey = '';
     navigate('chat');
     return;
   }
@@ -507,6 +531,7 @@ app.addEventListener('click', event => {
       hasOlder = page.more;
       document.querySelector('#messages').dataset.prepend = 'true';
       drawMessages();
+      await loadReadTimes(stamp);
     } else if (['enable','disable','repair-push'].includes(command)) {
       await setPush(command !== 'disable');
       if (stamp !== view) return;

@@ -104,3 +104,26 @@ CREATE TABLE IF NOT EXISTS chat_receipts (
  PRIMARY KEY(conversation_id,user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_sender ON messages(conversation_id,sender_id);
+
+-- Each advancing read cursor records the first read time for that range.
+CREATE TABLE IF NOT EXISTS chat_read_events (
+ conversation_id TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ through_cursor INTEGER NOT NULL,
+ after_cursor INTEGER NOT NULL,
+ read_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(conversation_id,user_id,through_cursor),
+ FOREIGN KEY(conversation_id,user_id) REFERENCES chat_receipts(conversation_id,user_id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS chat_read_first
+AFTER INSERT ON chat_receipts WHEN NEW.read_cursor>0
+BEGIN
+ INSERT INTO chat_read_events(conversation_id,user_id,through_cursor,after_cursor)
+ VALUES(NEW.conversation_id,NEW.user_id,NEW.read_cursor,0);
+END;
+CREATE TRIGGER IF NOT EXISTS chat_read_advance
+AFTER UPDATE OF read_cursor ON chat_receipts WHEN NEW.read_cursor>OLD.read_cursor
+BEGIN
+ INSERT INTO chat_read_events(conversation_id,user_id,through_cursor,after_cursor)
+ VALUES(NEW.conversation_id,NEW.user_id,NEW.read_cursor,OLD.read_cursor);
+END;

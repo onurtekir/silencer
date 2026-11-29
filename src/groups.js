@@ -39,9 +39,23 @@ export async function adminRoute({ q, hash, equalHash, limited, json, error, req
     return json({ ok:true }, 200, { 'Set-Cookie':adminCookie('', 0) });
   }
   if (path === 'admin-groups' && request.method === 'GET') {
-    const { results } = await q(`SELECT g.id,g.label,g.code_hash IS NOT NULL AS active,
-      (SELECT count(*) FROM group_profiles WHERE group_id=g.id) AS members
-      FROM user_groups g ORDER BY g.created_at DESC,g.id`).all();
+    const { results } = await q(`WITH group_chats AS (
+        SELECT cm.conversation_id,min(p.group_id) AS group_id
+        FROM conversation_members cm JOIN group_profiles p ON p.user_id=cm.user_id
+        GROUP BY cm.conversation_id
+        HAVING count(*)=2 AND min(p.group_id)=max(p.group_id)
+      ), activity AS (
+        SELECT gc.group_id,count(DISTINCT gc.conversation_id) AS chats,
+          count(m.id) AS recent_messages
+        FROM group_chats gc LEFT JOIN messages m
+          ON m.conversation_id=gc.conversation_id AND m.created_at>=datetime('now','-24 hours')
+        GROUP BY gc.group_id
+      )
+      SELECT g.id,g.label,g.code_hash IS NOT NULL AS active,
+        (SELECT count(*) FROM group_profiles WHERE group_id=g.id) AS members,
+        coalesce(a.chats,0) AS chats,coalesce(a.recent_messages,0) AS recentMessages
+      FROM user_groups g LEFT JOIN activity a ON a.group_id=g.id
+      ORDER BY g.created_at DESC,g.id`).all();
     return json({ groups:results });
   }
   if (path === 'admin-groups') {
@@ -60,7 +74,9 @@ export async function adminRoute({ q, hash, equalHash, limited, json, error, req
     const group = url.searchParams.get('group');
     const before = url.searchParams.get('before') || 'z';
     if (!group || group.length > 40 || before.length > 201) return error('invalid', 400);
-    const { results } = await q(`SELECT c.id,group_concat(p.username,' · ') AS names FROM conversations c
+    const { results } = await q(`SELECT c.id,group_concat(p.username,' · ') AS names,
+      (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id=c.id) AS latestAt
+      FROM conversations c
       JOIN conversation_members cm ON cm.conversation_id=c.id
       JOIN group_profiles p ON p.user_id=cm.user_id
       WHERE c.id<? GROUP BY c.id HAVING count(*)=2 AND min(p.group_id)=? AND max(p.group_id)=?
