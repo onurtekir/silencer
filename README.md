@@ -1,4 +1,4 @@
-# Silencer v0.2.1
+# Silencer v0.2.2
 
 Calc Pro, kurulabilir bir bilimsel hesap makinesi ve onaylı bağlantılar arasında bire bir mesajlaşma uygulamasıdır. Worker, mevcut `silencer-db` Cloudflare D1 veritabanını `DB` binding’i üzerinden kullanır.
 
@@ -38,7 +38,7 @@ npx wrangler d1 execute DB --remote --file schema.sql
 curl --fail https://silencer.onurtekir.workers.dev/api/health
 ```
 
-Sağlık yanıtında `ok: true` ve `version: "0.2.1"` beklenir. Sonraki PWA sürümlerinde `public/sw.js` içindeki önbellek adını değiştirin. Yeni uygulama kabuğu eksiksiz indirildikten sonra etkinleşir.
+Sağlık yanıtında `ok: true` ve `version: "0.2.2"` beklenir. Sonraki PWA sürümlerinde `public/sw.js` içindeki önbellek adını değiştirin. Yeni uygulama kabuğu eksiksiz indirildikten sonra etkinleşir.
 
 Push için Worker’a aynı P-256 VAPID anahtar çiftine ait `VAPID_PUBLIC_KEY` ve `VAPID_PRIVATE_KEY` ile geçerli bir `mailto:` veya HTTPS adresi olan `VAPID_SUBJECT` tanımlayın. Anahtarlar web-push biçiminde URL güvenli Base64 olmalıdır. Değerleri Wrangler secret veya Cloudflare panosundan girin. Yerel test için Git dışında kalan `.dev.vars` dosyası kullanılabilir.
 
@@ -61,7 +61,7 @@ Push aboneliği, izin verilmiş ve geçerli oturumu olan cihazlarla sınırlıd�
 
 Yayınlamadan önce, mevcut Worker üzerinde iki ek secret tanımlayın.
 
-- `ADMIN_PASSWORD` için en az 16 karakterlik güçlü bir yönetici parolası kullanın.
+- `ADMIN_PASSWORD` için 10–256 karakterlik bir yönetici parolası kullanın.
 - `PHOTO_KEY` için URL güvenli Base64 biçiminde, dolgusuz bir 32 baytlık rastgele anahtar kullanın. Anahtarı güvenli saklayın. Değiştirilirse eski fotoğrafları açmak için anahtar migrasyonu gerekir.
 
 ```sh

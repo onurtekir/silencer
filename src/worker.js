@@ -244,7 +244,7 @@ async function route(request, env, ctx, url) {
   const q = (sql, ...values) => db.prepare(sql).bind(...values);
   if (method === 'GET' && path === 'health') {
     await q('SELECT 1 FROM user_groups LIMIT 1').first();
-    return json({ ok: true, version: '0.2.1' });
+    return json({ ok: true, version: '0.2.2' });
   }
   const getRoutes = ['me', 'connections', 'messages', 'push', 'activate', 'search', 'photo',
     'admin-groups', 'admin-conversations', 'admin-messages', 'admin-photo'];

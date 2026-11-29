@@ -41,7 +41,7 @@ function client() {
 test('D1 sessions, approval, bidirectional messages, pagination and access revocation', async () => {
   const alice = client(), bob = client(), outsider = client();
   const aliceName = name(), bobName = name();
-  assert.equal((await alice('health')).version, '0.2.1');
+  assert.equal((await alice('health')).version, '0.2.2');
   const admin = client();
   await alice('admin-groups', undefined, 401);
   await admin('admin-login', { password:adminPassword });

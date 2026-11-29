@@ -21,7 +21,7 @@ export const isAdmin = async (q, hash, request, configured) => {
 export async function adminRoute({ q, hash, equalHash, limited, json, error, request, env, path, body, url }) {
   const configured = env.ADMIN_PASSWORD;
   if (path === 'admin-login') {
-    if (typeof configured !== 'string' || configured.length < 16) return error('admin_config', 503);
+    if (typeof configured !== 'string' || configured.length < 10 || configured.length > 256) return error('admin_config', 503);
     const ip = await hash(request.headers.get('CF-Connecting-IP') || 'local');
     if (await limited(q, 'admin-ip:' + ip, 900, 8)) return error('rate', 429);
     if (typeof body.password !== 'string' || body.password.length > 256 ||
