@@ -103,7 +103,7 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   await outsider(conversationURL(conversation), undefined, 404);
   await outsider('messages', { conversation, id:crypto.randomUUID(), text:'blocked' }, 404);
 
-  const first = { conversation, id:crypto.randomUUID(), text:'Merhaba, Bob 👋' };
+  const first = { conversation, id:crypto.randomUUID(), text:'Merhaba, Bob 👋 İSTANBUL ŞEHİR' };
   await alice('messages', first, 201);
   await alice('messages', first);
   const received = await bob(conversationURL(conversation));
@@ -141,6 +141,25 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   const earlier = await alice(conversationURL(conversation, '&before=' + page.messages[0].cursor));
   assert.deepEqual(earlier.messages.map(message => message.id), [first.id,reply.id]);
   assert.equal(earlier.more, false);
+
+  const search = 'message-search?conversation=' + encodeURIComponent(conversation);
+  const historical = await bob(search + '&q=' + encodeURIComponent('istanbul şehir'));
+  assert.deepEqual(historical.messages.map(message => message.id), [first.id]);
+  await outsider(search + '&q=page', undefined, 404);
+  await outsider(search + '&around=' + cursor, undefined, 404);
+  const matches = await alice(search + '&q=PAGE%20');
+  assert.equal(matches.messages.length, 25);
+  assert.equal(matches.more, true);
+  const nextMatches = await alice(search + '&q=page&before=' + matches.messages.at(-1).cursor);
+  assert.equal(nextMatches.messages.length, 25);
+  assert.equal(nextMatches.more, false);
+  assert(nextMatches.messages.every(message => message.cursor < matches.messages.at(-1).cursor));
+  const context = await bob(search + '&around=' + cursor);
+  assert.equal(context.messages[0].id, first.id);
+  assert.equal(context.messages[1].id, reply.id);
+  assert.equal(context.messages.length, 6);
+  assert.deepEqual((await bob(search + '&q=%25')).messages, []);
+
 
   await alice('typing', { conversation, active:true });
   const typing = (await bob(conversationURL(conversation))).state;

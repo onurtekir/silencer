@@ -216,6 +216,47 @@ async function changeConnection(q, db, path, body, me, group) {
   return json({ ok: true });
 }
 
+const searchLetters = { İ:'i', ı:'i', Ş:'ş', Ğ:'ğ', Ü:'ü', Ö:'ö', Ç:'ç' };
+const searchableMessage = Object.entries(searchLetters).reduce((sql,[from,to]) =>
+  `replace(${sql},'${from}','${to}')`, 'lower(m.ciphertext)');
+
+async function searchMessages(q, url, me) {
+  const conversation = url.searchParams.get('conversation');
+  const term = url.searchParams.get('q')?.trim();
+  const around = url.searchParams.get('around');
+  const before = url.searchParams.get('before');
+  const validCursor = value => /^[1-9][0-9]{0,14}$/.test(value || '');
+  if (!validConversation(conversation) ||
+      (around !== null ? !validCursor(around) || before !== null || term !== undefined
+        : !term || term.length > 120 || before !== null && !validCursor(before))) return error('invalid',400);
+
+  if (around !== null) {
+    const cursor = Number(around);
+    const { results } = await q(`WITH access AS (${peerAccess}), target AS (
+      SELECT rowid FROM messages WHERE conversation_id=? AND rowid=?
+    ), nearby AS (
+      SELECT rowid FROM (SELECT rowid FROM messages WHERE conversation_id=? AND rowid<=? ORDER BY rowid DESC LIMIT 6)
+      UNION ALL
+      SELECT rowid FROM (SELECT rowid FROM messages WHERE conversation_id=? AND rowid>? ORDER BY rowid ASC LIMIT 5)
+    )
+    SELECT m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,m.created_at AS created,
+      EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo
+    FROM access CROSS JOIN target CROSS JOIN nearby JOIN messages m ON m.rowid=nearby.rowid
+    ORDER BY m.rowid`, conversation, me, conversation, cursor, conversation, cursor, conversation, cursor).all();
+    return results.length ? json({ messages:results }) : error('not_found',404);
+  }
+
+  const normalized = term.replace(/[İıŞĞÜÖÇ]/g,char => searchLetters[char]).toLowerCase();
+  const { results } = await q(`WITH access AS (${peerAccess})
+    SELECT m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,m.created_at AS created
+    FROM access LEFT JOIN messages m ON m.conversation_id=? AND m.rowid<?
+      AND instr(${searchableMessage},?)>0
+    ORDER BY m.rowid DESC LIMIT 26`, conversation,me,conversation,Number(before ?? '999999999999999'),normalized).all();
+  if (!results.length) return error('not_found',404);
+  const matches = results.filter(row => row.id);
+  return json({ messages:matches.slice(0,25), more:matches.length>25 });
+}
+
 async function messages(q, url, method, body, me, onMessage) {
   const conversation = method === 'GET' ? url.searchParams.get('conversation') : body.conversation;
   if (!validConversation(conversation)) return error('invalid', 400);
@@ -274,7 +315,7 @@ async function route(request, env, ctx, url) {
     await q('SELECT 1 FROM user_groups LIMIT 1').first();
     return json({ ok: true, version: '0.2.2' });
   }
-  const getRoutes = ['me', 'connections', 'messages', 'read-times', 'push', 'activate', 'search', 'photo',
+  const getRoutes = ['me', 'connections', 'messages', 'message-search', 'read-times', 'push', 'activate', 'search', 'photo',
     'admin-groups', 'admin-conversations', 'admin-messages', 'admin-photo'];
   const postRoutes = ['register', 'login', 'rename', 'logout', 'request', 'respond',
     'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'activate', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'admin-groups'];
@@ -333,6 +374,10 @@ async function route(request, env, ctx, url) {
   if (path === 'me') return json({ id:me.id, username:me.username, group:me.group_label });
   if (path === 'connections') return connections(q, db, me.id, me.group_id);
   if (path === 'messages') return messages(q, url, method, body, me.id, onMessage);
+  if (path === 'message-search') {
+    if (await limited(q, 'message-search:' + me.id, 60, 30)) return error('rate',429);
+    return searchMessages(q,url,me.id);
+  }
   if (path === 'read-times') {
     const conversation = url.searchParams.get('conversation');
     const from = url.searchParams.get('from');

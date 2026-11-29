@@ -17,6 +17,7 @@ let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
 const adminCode = '2208666132';
 let groupLabel = '', adminGroup, adminThread, adminData = { rows:[] }, chatState = {};
+let messageResizeObserver;
 let readRanges = [], readRangeKey = '';
 let acknowledged = { delivered:0, read:0 }, receiving = false;
 let lastTyping = 0, pickingPhoto = false;
@@ -189,7 +190,8 @@ async function acknowledge() {
   if (!panel || document.hidden || receiving) return;
   const incoming = items.findLast(message => message.sender !== account.id);
   if (!incoming) return;
-  const read = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+  const read = !app.querySelector('.message-search[open]') &&
+    panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
   if (incoming.cursor <= (read ? acknowledged.read : acknowledged.delivered)) return;
   const stamp = view;
   receiving = true;
@@ -202,25 +204,121 @@ async function acknowledge() {
   finally { receiving = false; }
 }
 
-function drawMessages(scrollBottom = false) {
+function drawMessages({ prepend = false } = {}) {
   const panel = document.querySelector('#messages');
   if (!panel) return;
-  const bottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
   const oldHeight = panel.scrollHeight;
   const oldTop = panel.scrollTop;
-  panel.innerHTML = items.map(message =>
+  panel.querySelector('#message-list').innerHTML = items.map(message =>
     `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${message.photo ? photoMarkup(message) : `<span class="message-text">${esc(message.text)}</span>`}
       <span class="bubble-meta">${esc(timeOf(message.created))}
       ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span><span class="read-detail" hidden></span>` : ''}</span></div>`).join('');
   updateReceipts();
   const earlier = document.querySelector('[data-action="older"]');
   earlier.hidden = !hasOlder;
-  panel.scrollTop = scrollBottom || bottom ? panel.scrollHeight : oldTop +
-    (panel.dataset.prepend === 'true' ? panel.scrollHeight - oldHeight : 0);
-  delete panel.dataset.prepend;
+  panel.scrollTop = prepend ? oldTop + panel.scrollHeight - oldHeight : panel.scrollHeight;
+  panel.dataset.followLatest = String(!prepend || atMessageEnd(panel));
+}
+
+function atMessageEnd(panel) {
+  return panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 2;
+}
+
+function watchMessageLayout() {
+  const panel = app.querySelector('#messages');
+  panel.addEventListener('scroll', () => {
+    panel.dataset.followLatest = String(atMessageEnd(panel));
+    acknowledge();
+  }, { passive:true });
+  messageResizeObserver = new ResizeObserver(() => {
+    if (panel.dataset.followLatest === 'true') panel.scrollTop = panel.scrollHeight;
+  });
+  messageResizeObserver.observe(panel);
+  messageResizeObserver.observe(panel.querySelector('#message-list'));
+}
+
+function openMessageSearch() {
+  const conversation = selected.conversation;
+  const peer = selected.username;
+  const me = account;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'message-search';
+  dialog.setAttribute('aria-labelledby','message-search-title');
+  dialog.innerHTML = `<header><strong id="message-search-title">${t('message_search')}</strong>
+    <button type="button" data-search-command="close">${t('close')}</button></header>
+    <form><input type="search" name="query" maxlength="120" required autofocus aria-label="${t('message_search')}">
+    <button type="submit">${t('search')}</button></form>
+    <p class="search-status" role="status"></p><div class="message-search-results"></div>`;
+  const form = dialog.querySelector('form');
+  const output = dialog.querySelector('.message-search-results');
+  const status = dialog.querySelector('[role="status"]');
+  let term, results = [], more = false, loading = false;
+  const path = 'message-search?conversation=' + encodeURIComponent(conversation);
+  const author = message => message.sender === me.id ? me.username : peer;
+  const meta = message => esc(author(message)) + ' · ' + esc(timeOf(message.created,true));
+
+  function drawResults() {
+    output.innerHTML = results.map(message => `<button type="button" class="message-search-result"
+      data-search-command="context" data-cursor="${message.cursor}"><small>${meta(message)}</small>
+      <span>${esc(message.text)}</span></button>`).join('') +
+      (more ? `<button type="button" data-search-command="more">${t('search_more')}</button>` : '');
+    status.textContent = results.length ? '' : t('search_none');
+  }
+
+  async function run(operation) {
+    if (loading) return;
+    loading = true;
+    status.textContent = t('loading');
+    try { await operation(); }
+    catch (failure) { if (dialog.open) status.textContent = t(failure.message); }
+    finally { loading = false; }
+  }
+
+  async function search(before) {
+    const data = await api(path + '&q=' + encodeURIComponent(term) + (before ? '&before=' + before : ''));
+    if (!dialog.open) return;
+    results = before ? [...results, ...data.messages] : data.messages;
+    more = data.more;
+    drawResults();
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const query = form.elements.query.value.trim();
+    if (!query || loading) return;
+    term = query;
+    results = [];
+    output.replaceChildren();
+    run(() => search());
+  });
+  dialog.addEventListener('click', event => {
+    event.stopPropagation();
+    const button = event.target.closest('[data-search-command]');
+    if (!button) return;
+    const { searchCommand, cursor } = button.dataset;
+    if (searchCommand === 'close') dialog.close();
+    if (searchCommand === 'results') drawResults();
+    if (searchCommand === 'more') run(() => search(results.at(-1).cursor));
+    if (searchCommand === 'context') run(async () => {
+      const { messages } = await api(path + '&around=' + cursor);
+      if (!dialog.open) return;
+      status.textContent = '';
+      output.innerHTML = `<button type="button" data-search-command="results">${t('search_results')}</button>` +
+        messages.map(message => `<div class="search-context ${String(message.cursor) === cursor ? 'search-hit' : ''}">
+          <small>${meta(message)}</small>
+          ${message.photo ? `<img class="chat-photo" src="/api/photo?id=${encodeURIComponent(message.id)}" alt="${t('photo')}">`
+            : `<span>${esc(message.text)}</span>`}</div>`).join('');
+      output.querySelector('.search-hit')?.scrollIntoView({ block:'center' });
+    });
+  });
+  dialog.addEventListener('close', () => dialog.remove(), { once:true });
+  app.append(dialog);
+  dialog.showModal();
 }
 
 function render() {
+  messageResizeObserver?.disconnect();
   document.documentElement.lang = preferences.lang;
   app.dataset.screen = screen;
   if (screen === 'calc') {
@@ -259,18 +357,18 @@ function render() {
       </form><div id="search-results"></div></details><section id="contacts"></section>${status()}`;
     drawContacts();
   } else if (screen === 'chat') {
-    app.innerHTML = header(selected.username,'inbox',goButton('calc','exit')) + `
+    app.innerHTML = header(selected.username,'inbox',`<div class="toolbar">${action('message-search','message_search')}${goButton('calc','exit')}</div>`) + `
       <small id="chat-state" aria-live="polite"></small>
       <details class="chat-options"><summary>${t('options')}</summary><form id="mute" class="compact"><label for="mute-mode">${t('mute')}</label><select id="mute-mode" name="mode">
         ${['off','public','private'].map(mode => `<option value="${mode}">${t('mute_' + mode)}</option>`).join('')}
       </select><button>${t('save')}</button></form></details>` + action('older','older') +
-      `<div id="messages" role="log" aria-live="polite"></div><form id="send">
+      `<div id="messages" role="log" aria-live="polite"><div id="message-list"></div></div><form id="send">
         <input name="text" aria-label="${t('write')}" placeholder="${t('write')}" autocomplete="off" maxlength="4000" required>
         <button>${t('send')}</button></form><div class="photo-options"><label>${t('gallery')}<input type="file" accept="image/*" data-photo></label>
         <label>${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label></div>${status()}`;
-    drawMessages(true);
+    drawMessages();
     drawChatState();
-    app.querySelector('#messages').addEventListener('scroll', acknowledge, { passive:true });
+    watchMessageLayout();
   } else if (screen === 'settings') {
     app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + (account ? `<div class="profile-card">${avatar(account.username)}<span><strong>${esc(account.username)}</strong>
       <small>${esc(account.group || groupLabel)}</small></span></div>` : '') +
@@ -388,7 +486,7 @@ async function refresh(stamp = view) {
       if (!latest) hasOlder = page.more;
       if (page.messages.length) {
         items = [...items, ...page.messages];
-        drawMessages(!latest);
+        drawMessages();
       }
       await loadReadTimes(stamp);
       if (stamp !== view) return;
@@ -476,6 +574,8 @@ app.addEventListener('click', event => {
   if (button.dataset.key) { press(button.dataset.key); return; }
   if (button.dataset.go) { navigate(button.dataset.go); return; }
   const { action: command, id } = button.dataset;
+  if (command === 'message-search') { openMessageSearch(); return; }
+  if (!command) return;
   if (command === 'reload') { location.reload(); return; }
   if (command === 'language') {
     savePreferences({ ...preferences, lang: preferences.lang === 'tr' ? 'en' : 'tr' });
@@ -529,8 +629,7 @@ app.addEventListener('click', event => {
       if (stamp !== view) return;
       items = [...page.messages, ...items];
       hasOlder = page.more;
-      document.querySelector('#messages').dataset.prepend = 'true';
-      drawMessages();
+      drawMessages({ prepend:true });
       await loadReadTimes(stamp);
     } else if (['enable','disable','repair-push'].includes(command)) {
       await setPush(command !== 'disable');

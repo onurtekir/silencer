@@ -73,6 +73,7 @@ summary { cursor:pointer; }
 .chat-options { padding:0 5px; }
 .chat-options summary { width:fit-content; font-size:.875rem; }
 #messages { padding:8px; background:#101824; border-radius:14px; overflow-anchor:none; }
+#message-list { display:flow-root; }
 #messages .bubble { min-width:5rem; background:#293748; }
 #messages .mine { background:#29496e; }
 .bubble-meta { display:flex; align-items:center; justify-content:flex-end; gap:5px; font-size:.7rem; color:#bfcee0; white-space:nowrap; margin-top:4px; }
@@ -107,3 +108,17 @@ summary { cursor:pointer; }
 @media (min-width:540px) {
   .admin-metrics { grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); }
 }
+
+.message-search {
+  width:min(94vw,610px); max-height:86dvh; padding:14px;
+  color:#edf5ff; background:#1c2938; border:1px solid #39516b; border-radius:14px;
+}
+.message-search::backdrop { background:#000b; }
+.message-search form { margin:8px 0; }
+.search-status:empty { display:none; }
+.message-search-results { display:grid; gap:7px; }
+.message-search-result, .search-context { padding:10px; border-radius:9px; text-align:left; overflow-wrap:anywhere; }
+.message-search-result small, .search-context small { display:block; margin-bottom:4px; }
+.message-search-result span { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.search-context span { white-space:pre-wrap; }
+.search-context.search-hit { background:#29496e; outline:1px solid #75e3f5; }
