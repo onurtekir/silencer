@@ -1,5 +1,5 @@
-const CACHE = 'calc-pro-v022-durable-push';
-const shell = ['/', '/style.css', '/app.js', '/calculator.js', '/i18n.js', '/photos.js', '/admin.js', '/manifest.json',
+const CACHE = 'calc-pro-v030-directory-diary';
+const shell = ['/', '/style.css', '/app.js', '/calculator.js', '/i18n.js', '/photos.js', '/admin.js', '/diary.js', '/manifest.json',
   '/calc-icon-180.png', '/calc-icon-192.png', '/calc-icon-512.png', '/calc-icon-maskable-512.png'];
 
 self.addEventListener('install', event => {

@@ -1,12 +1,12 @@
 {
   "name": "silencer",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "check": "node --check src/worker.js && node --check src/groups.js && node --check src/photos.js && node --check src/push.js && node --check public/app.js && node --check public/admin.js && node --check public/photos.js && node --check public/calculator.js && node --check public/i18n.js && node --check public/sw.js",
+    "check": "node --check src/worker.js && node --check src/admin.js && node --check src/photos.js && node --check src/push.js && node --check public/app.js && node --check public/admin.js && node --check public/diary.js && node --check public/photos.js && node --check public/calculator.js && node --check public/i18n.js && node --check public/sw.js",
     "test": "node --test test/*.test.js",
     "test:integration": "node --test test/messaging.integration.js"
   },

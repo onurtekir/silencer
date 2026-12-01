@@ -1,3 +1,4 @@
+import { mountDiary } from './diary.js';
 import { sendPhoto, savePhoto } from './photos.js';
 import { adminView } from './admin.js';
 import { calculate } from './calculator.js';
@@ -6,7 +7,11 @@ import { translations } from './i18n.js';
 const app = document.querySelector('#app');
 const defaults = { entry:'0+0', decoy:'0+1', lang: navigator.language.startsWith('tr') ? 'tr' : 'en' };
 let preferences = { ...defaults };
-try { Object.assign(preferences, JSON.parse(localStorage.getItem('calc-pro-preferences'))); } catch {}
+let authMode = 'register';
+try {
+  Object.assign(preferences, JSON.parse(localStorage.getItem('calc-pro-preferences')));
+  if (localStorage.getItem('calc-pro-account-seen')) authMode = 'login';
+} catch {}
 const t = key => (translations[preferences.lang] || translations.en)[key] || translations.en.server;
 const esc = value => String(value).replace(/[&<>"']/g, c => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
@@ -16,25 +21,25 @@ let screen = 'calc', view = 0, account = null, selected = null, contacts = null;
 let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
 const adminCode = '2208666132';
-let groupLabel = '', adminGroup, adminThread, adminData = { rows:[] }, chatState = {};
+let adminUser, adminThread, adminData = { rows:[] }, chatState = {};
 let messageResizeObserver;
 let readRanges = [], readRangeKey = '';
 let acknowledged = { delivered:0, read:0 }, receiving = false;
 let lastTyping = 0, pickingPhoto = false;
-let busy = false, pendingSend = null, registration, authMode = 'login';
+let busy = false, pendingSend = null, registration;
 
 const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
 const action = (name, label, id = '') =>
   `<button type="button" data-action="${name}" data-id="${esc(id)}">${t(label)}</button>`;
-const timeOf = (time, withDate = false) => time ? new Intl.DateTimeFormat(preferences.lang, {
+const timeOf = (time, withDate = false, withSeconds = false) => time ? new Intl.DateTimeFormat(preferences.lang, {
   ...(withDate ? { year:'numeric',month:'2-digit',day:'2-digit' } : {}),
-  hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+  hour:'2-digit', minute:'2-digit', ...(withSeconds ? { second:'2-digit' } : {}), hourCycle:'h23'
 }).format(new Date(time.replace(' ','T') + 'Z')) : '';
 const avatar = name => `<span class="avatar" aria-hidden="true">${esc(name.slice(0,2).toUpperCase())}</span>`;
-const chatButton = peer => `<button type="button" class="chat-row" aria-label="${esc(peer.username)}" data-action="chat" data-id="${esc(peer.id)}">
+const chatButton = (peer, directory = false) => `<button type="button" class="chat-row" aria-label="${esc(peer.username)}" data-action="chat" data-id="${esc(peer.id)}">
   ${avatar(peer.username)}<span class="row-copy"><strong>${esc(peer.username)}</strong>
-  <small>${esc(peer.photo ? t('photo') : peer.preview || '')}</small></span>
-  <span class="row-meta"><small>${esc(timeOf(peer.latestAt))}</small>${peer.unread ? '<i></i>' : ''}</span></button>`;
+  ${directory ? '' : `<small>${esc(peer.photo ? t('photo') : peer.preview || '')}</small>`}</span>
+  ${directory ? '' : `<span class="row-meta"><small>${esc(timeOf(peer.latestAt))}</small>${peer.unread ? '<i></i>' : ''}</span>`}</button>`;
 const header = (title, back, extra = '') =>
   `<header><button type="button" data-go="${back}" aria-label="${t('back')}">‹</button><strong>${esc(title)}</strong>${extra}</header>`;
 const field = (key, name, attrs = '') =>
@@ -74,7 +79,7 @@ function press(key) {
     else if (key === '⌫') expression = expression.slice(0, -1);
     else if (key === '=') {
       if ([adminCode, preferences.entry, preferences.decoy].includes(expression)) {
-        const destination = expression === adminCode ? 'admin' : expression === preferences.decoy ? 'decoy' : 'inbox';
+        const destination = expression === adminCode ? 'admin' : expression === preferences.decoy ? 'diary' : 'inbox';
         expression = ''; result = '0';
         navigate(destination);
         return;
@@ -116,15 +121,23 @@ const keys = values => values.map(key =>
 function drawContacts() {
   const panel = document.querySelector('#contacts');
   if (!panel || !contacts) return;
-  panel.innerHTML = `<h2>${t('contacts')}</h2>${rows(contacts.connections, peer =>
-    `<div class="chat-list-row">${chatButton(peer)}<details class="contact-menu"><summary aria-label="${t('options')}">⋯</summary>
-      ${action('remove','remove',peer.id)}${action('block','block',peer.id)}</details></div>`, 'empty')}
-    <h2>${t('requests')}</h2>${rows(contacts.requests, request =>
+  if (screen === 'requests') {
+    panel.innerHTML = rows(contacts.requests, request =>
       `<div class="contact"><strong>${esc(request.username)}</strong>
-        ${request.incoming ? action('accept','accept',request.id) + action('reject','reject',request.id) +
-          action('block','block',request.peer) : '<small>' + t('pending') + '</small>' + action('cancel','cancel',request.id)}</div>`)}
-    <h2>${t('blocked')}</h2>${rows(contacts.blocked, peer =>
-      `<div class="contact"><strong>${esc(peer.username)}</strong>${action('unblock','unblock',peer.id)}</div>`)}`;
+      ${request.incoming ? action('accept','accept',request.id) + action('reject','reject',request.id)
+        : '<small>' + t('pending') + '</small>' + action('cancel','cancel',request.id)}</div>`);
+    return;
+  }
+  if (screen === 'directory') {
+    const list = [...contacts.connections].sort((a,b) => a.username.localeCompare(b.username,preferences.lang));
+    panel.innerHTML = rows(list, peer => `<div class="chat-list-row">${chatButton(peer,true)}</div>`, 'empty');
+    return;
+  }
+  panel.innerHTML = rows(contacts.connections, peer => `<div class="chat-list-row">${chatButton(peer)}
+    <details class="contact-menu"><summary aria-label="${t('options')}">⋯</summary>
+    ${action('remove','remove',peer.id)}${action('block','block',peer.id)}</details></div>`, 'empty');
+  panel.innerHTML += contacts.blocked.length ? `<h2>${t('blocked')}</h2>` + rows(contacts.blocked, peer =>
+    `<div class="contact"><strong>${esc(peer.username)}</strong>${action('unblock','unblock',peer.id)}</div>`) : '';
 }
 
 const photoMarkup = (message, admin = false) => `<img class="chat-photo" loading="lazy" alt="${esc(t('photo'))}"
@@ -141,16 +154,17 @@ function drawChatState() {
   if (!selector.dataset.edited) selector.value = chatState.mute || 'off';
 }
 
-async function loadAdmin(destination, stamp, before) {
-  const parameter = before ? '&before=' + encodeURIComponent(before) : '';
-  const path = destination === 'admin' ? 'admin-groups' : destination === 'admin-group'
-    ? 'admin-conversations?group=' + encodeURIComponent(adminGroup.id) + parameter
-    : 'admin-messages?conversation=' + encodeURIComponent(adminThread.id) + parameter;
+async function loadAdmin(destination, stamp, cursor, query = adminData.query || '') {
+  const before = cursor ? '&before=' + encodeURIComponent(cursor) : '';
+  const path = destination === 'admin' ?
+    'admin-users?q=' + encodeURIComponent(query) + (cursor ? '&after=' + encodeURIComponent(cursor) : '')
+    : destination === 'admin-user' ? 'admin-conversations?user=' + encodeURIComponent(adminUser.id) + before
+    : 'admin-messages?conversation=' + encodeURIComponent(adminThread.id) + before;
   const value = await api(path);
   if (stamp !== view) return;
-  const rows = value.groups || value.conversations || value.messages;
-  adminData = { rows: !before ? rows : destination === 'admin-group' ? [...adminData.rows,...rows] : [...rows,...adminData.rows],
-    more:Boolean(value.more) };
+  const rows = value.users || value.conversations || value.messages;
+  adminData = { rows: !cursor ? rows : destination === 'admin-thread' ? [...rows,...adminData.rows] : [...adminData.rows,...rows],
+    more:Boolean(value.more), query };
   render();
 }
 
@@ -190,7 +204,7 @@ async function acknowledge() {
   if (!panel || document.hidden || receiving) return;
   const incoming = items.findLast(message => message.sender !== account.id);
   if (!incoming) return;
-  const read = !app.querySelector('.message-search[open]') &&
+  const read = !app.querySelector('dialog[open]') &&
     panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
   if (incoming.cursor <= (read ? acknowledged.read : acknowledged.delivered)) return;
   const stamp = view;
@@ -210,7 +224,7 @@ function drawMessages({ prepend = false } = {}) {
   const oldHeight = panel.scrollHeight;
   const oldTop = panel.scrollTop;
   panel.querySelector('#message-list').innerHTML = items.map(message =>
-    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}">${message.photo ? photoMarkup(message) : `<span class="message-text">${esc(message.text)}</span>`}
+    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}" data-message-id="${esc(message.id)}" tabindex="0" aria-haspopup="dialog">${message.photo ? photoMarkup(message) : `<span class="message-text">${esc(message.text)}</span>`}
       <span class="bubble-meta">${esc(timeOf(message.created))}
       ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span><span class="read-detail" hidden></span>` : ''}</span></div>`).join('');
   updateReceipts();
@@ -224,6 +238,53 @@ function atMessageEnd(panel) {
   return panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 2;
 }
 
+function openMessageActions(id) {
+  const message = items.find(item => item.id === id);
+  if (!message || app.querySelector('.message-actions[open]')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'message-actions';
+  dialog.setAttribute('aria-labelledby','message-actions-title');
+  dialog.innerHTML = `<h2 id="message-actions-title">${t('delete_message')}</h2>
+    <div>${action('delete-self','delete_self',id)}
+      ${message.sender === account.id ? action('delete-everyone','delete_everyone',id) : ''}
+      <button type="button" data-close-actions>${t('cancel_dialog')}</button></div>`;
+  dialog.querySelector('[data-close-actions]').addEventListener('click',() => dialog.close());
+  dialog.addEventListener('close',() => dialog.remove(),{once:true});
+  app.append(dialog);
+  dialog.showModal();
+}
+
+function watchMessagePress(panel) {
+  let gesture;
+  const stop = () => {
+    clearTimeout(gesture?.timer);
+    gesture = undefined;
+  };
+  panel.addEventListener('pointerdown',event => {
+    const bubble = event.target.closest('[data-message-id]');
+    if (!bubble || event.target.closest('button') || event.pointerType === 'mouse' || !event.isPrimary) return;
+    stop();
+    gesture = { x:event.clientX, y:event.clientY,
+      timer:setTimeout(() => openMessageActions(bubble.dataset.messageId),500) };
+  });
+  panel.addEventListener('pointermove',event => {
+    if (gesture && Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>10) stop();
+  });
+  for (const event of ['pointerup','pointercancel','pointerleave','scroll']) panel.addEventListener(event,stop,{passive:true});
+  panel.addEventListener('contextmenu',event => {
+    const bubble = event.target.closest('[data-message-id]');
+    if (!bubble || event.target.closest('button')) return;
+    event.preventDefault();
+    stop();
+    openMessageActions(bubble.dataset.messageId);
+  });
+  panel.addEventListener('keydown',event => {
+    if (!['Enter',' '].includes(event.key) || !event.target.matches('[data-message-id]')) return;
+    event.preventDefault();
+    openMessageActions(event.target.dataset.messageId);
+  });
+}
+
 function watchMessageLayout() {
   const panel = app.querySelector('#messages');
   panel.addEventListener('scroll', () => {
@@ -235,6 +296,7 @@ function watchMessageLayout() {
   });
   messageResizeObserver.observe(panel);
   messageResizeObserver.observe(panel.querySelector('#message-list'));
+  watchMessagePress(panel);
 }
 
 function openMessageSearch() {
@@ -333,28 +395,31 @@ function render() {
     if (update) app.querySelector('.toolbar').insertAdjacentHTML('afterbegin', action('reload','reload'));
   } else if (screen === 'history') {
     app.innerHTML = header(t('history'),'calc',action('clear','clear')) + history.map(value => `<p>${esc(value)}</p>`).join('');
-  } else if (screen === 'decoy') {
-    app.innerHTML = header(t('inbox'),'calc') + '<p>' + t('empty') + '</p>';
+  } else if (screen === 'diary') {
+    app.innerHTML = header(t('diary'),'calc') + '<section id="diary"></section>';
+    mountDiary(app.querySelector('#diary'), { t, esc, lang:preferences.lang });
   } else if (screen === 'inbox' && !account) {
     app.innerHTML = header(t('inbox'),'calc') + `<p>${t('loading')}</p>` + status();
   } else if (screen.startsWith('admin')) {
-    app.innerHTML = adminView({ screen, group:adminGroup, thread:adminThread, data:adminData,
+    app.innerHTML = adminView({ screen, user:adminUser, thread:adminThread, data:adminData,
       t, esc, action, header, field, photo:photoMarkup, timeOf, numberOf: value => new Intl.NumberFormat(preferences.lang).format(value) }) + status();
-  } else if (screen === 'activate') {
-    app.innerHTML = header(t('activate'),'calc') + `<form id="activate" class="settings">
-      ${field('group_code','code','type="password" minlength="6" maxlength="64" autocomplete="off" autocapitalize="none"')}
-      <p><small>${t('review_notice')}</small></p><button>${t('activate')}</button></form>${status()}`;
   } else if (screen === 'auth') {
     const change = authMode === 'login' ? 'register' : 'login';
-    app.innerHTML = header(t(authMode),'calc') + `<small>${esc(groupLabel)}</small><form id="auth" class="settings">
+    app.innerHTML = header(t(authMode),'calc') + `<form id="auth" class="settings">
       ${field('username','username',`pattern="${namePattern}" minlength="3" maxlength="32" autocomplete="username" autocapitalize="none"`)}
       ${field('password','password',`type="password" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
-      <button>${t(authMode)}</button></form>${action(change,change)}${goButton('activate','change_group')}${goButton('settings','settings')}${status()}`;
-  } else if (screen === 'inbox') {
-    app.innerHTML = header(t('inbox'),'calc',goButton('settings','settings')) + `<details class="settings-card"><summary>${t('invite')}</summary><form id="invite" class="settings">
-      ${field('username','username',`pattern="${namePattern}" maxlength="32" autocapitalize="none"`)}
-      <div class="toolbar"><button>${t('invite')}</button>${action('search','search')}</div>
-      </form><div id="search-results"></div></details><section id="contacts"></section>${status()}`;
+      <button>${t(authMode)}</button>${authMode === 'register' ? `<small>${t('review_notice')}</small>` : ''}</form>${action(change,change)}${goButton('settings','settings')}${status()}`;
+  } else if (screen === 'inbox' || screen === 'directory' || screen === 'requests') {
+    const tool = `<button class="directory-search" type="button" data-action="show-directory-search"
+      aria-label="${t('contact_search')}">&#x1F50D;</button>`;
+    const inbox = screen === 'inbox';
+    app.innerHTML = header(t(inbox ? 'inbox' : screen === 'directory' ? 'directory' : 'requests'),inbox ? 'calc' : 'inbox',
+      `<div class="toolbar">${screen === 'directory' ? tool : ''}${goButton('settings','settings')}</div>`) +
+      `<nav class="contact-tabs">${goButton('inbox','inbox')}${goButton('directory','directory')}${goButton('requests','requests')}</nav>` +
+      (screen === 'directory' ? `<form id="directory-search" class="toolbar" hidden>
+        ${field('contact_search','username','maxlength="32" autocapitalize="none"')}
+        <button>${t('search')}</button></form><div id="search-results"></div>` : '') +
+      '<section id="contacts"></section>' + status();
     drawContacts();
   } else if (screen === 'chat') {
     app.innerHTML = header(selected.username,'inbox',`<div class="toolbar">${action('message-search','message_search')}${goButton('calc','exit')}</div>`) + `
@@ -371,7 +436,7 @@ function render() {
     watchMessageLayout();
   } else if (screen === 'settings') {
     app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + (account ? `<div class="profile-card">${avatar(account.username)}<span><strong>${esc(account.username)}</strong>
-      <small>${esc(account.group || groupLabel)}</small></span></div>` : '') +
+      </span></div>` : '') +
       `<details class="settings-card"><summary>${t('preferences')}</summary><form id="codes" class="settings">
       ${field('entry','entry',`maxlength="49" value="${esc(preferences.entry)}="`)}
       ${field('decoy','decoy',`maxlength="49" value="${esc(preferences.decoy)}="`)}
@@ -379,7 +444,7 @@ function render() {
       <button>${t('save')}</button></form></details>${account ? `<details class="settings-card"><summary>${t('username')}</summary><form id="rename" class="settings">
         ${field('username','username',`pattern="${namePattern}" maxlength="32" value="${esc(account.username)}"`)}
         <button>${t('save')}</button></form></details><details class="settings-card"><summary>${t('notifications')}</summary><div id="push"></div></details>
-        ${action('logout','logout')}` : ''}${goButton('activate','change_group')}${status()}`;
+        ${action('logout','logout')}` : ''}${status()}`;
     document.querySelector('select').value = preferences.lang;
     drawPush();
   }
@@ -404,30 +469,29 @@ function drawPush() {
 function forgetSession() {
   account = contacts = selected = push = pendingSend = null;
   items = [];
-  adminData = { rows:[] }; adminGroup = adminThread = null;
+  adminData = { rows:[] }; adminUser = adminThread = null;
   chatState = {}; lastTyping = 0; pickingPhoto = false;
 }
 
 async function navigate(destination) {
   const stamp = ++view;
   clearTimeout(pollingTimer);
-  if (destination === 'calc' || destination === 'decoy') forgetSession();
+  if (destination === 'calc' || destination === 'diary') forgetSession();
   screen = destination;
-  if (['admin','admin-group','admin-thread'].includes(destination)) adminData = { rows:[], loading:true };
+  if (['admin','admin-user','admin-thread'].includes(destination)) adminData = { rows:[], loading:true };
   render();
   if (destination === 'calc' && update) { location.reload(); return; }
   try {
-    if (['admin','admin-group','admin-thread'].includes(destination)) {
+    if (['admin','admin-user','admin-thread'].includes(destination)) {
       await loadAdmin(destination, stamp);
       return;
     }
     if (destination === 'inbox' && !account) {
-      const activation = await api('activate');
-      if (stamp !== view) return;
-      groupLabel = activation.label;
       const user = await api('me');
       if (stamp !== view) return;
       account = user;
+      authMode = 'login';
+      try { localStorage.setItem('calc-pro-account-seen','1'); } catch {}
       restorePush(user.id);
       render();
     }
@@ -440,9 +504,7 @@ async function navigate(destination) {
     await refresh(stamp);
   } catch (failure) {
     if (stamp !== view) return;
-    if (failure.message === 'group_required') {
-      navigate('activate');
-    } else if (failure.message === 'admin_auth') {
+    if (failure.message === 'admin_auth') {
       navigate('admin-login');
     } else if (failure.message === 'auth') {
       const showNotice = Boolean(account);
@@ -458,7 +520,7 @@ async function navigate(destination) {
 
 function schedule() {
   clearTimeout(pollingTimer);
-  if ((screen === 'chat' || screen === 'inbox') && !document.hidden) {
+  if (['chat','inbox','directory','requests'].includes(screen) && !document.hidden) {
     pollingTimer = setTimeout(() => {
       const stamp = view;
       refresh(stamp).catch(failure => {
@@ -475,10 +537,10 @@ async function refresh(stamp = view) {
   if (polling || document.hidden || stamp !== view) { schedule(); return; }
   polling = true;
   try {
-    if (screen === 'inbox' && account) {
+    if (['inbox','directory','requests'].includes(screen) && account) {
       const data = await api('connections');
       if (stamp !== view) return;
-      if (JSON.stringify(data) !== JSON.stringify(contacts)) {
+      if (!app.querySelector('#contacts')?.childElementCount || JSON.stringify(data) !== JSON.stringify(contacts)) {
         contacts = data;
         drawContacts();
       }
@@ -491,8 +553,10 @@ async function refresh(stamp = view) {
       drawChatState();
       updateReceipts();
       if (!latest) hasOlder = page.more;
-      if (page.messages.length) {
-        items = [...items, ...page.messages];
+      const removed = new Set(page.removed);
+      const filtered = items.filter(message => !removed.has(message.id));
+      if (page.messages.length || filtered.length !== items.length) {
+        items = [...filtered, ...page.messages];
         drawMessages();
       }
       await loadReadTimes(stamp);
@@ -600,24 +664,29 @@ app.addEventListener('click', event => {
     if (command === 'admin-logout') {
       await api('admin-logout', {});
       if (stamp === view) navigate('calc');
-    } else if (command === 'admin-group') {
-      adminGroup = adminData.rows.find(row => row.id === id);
-      await navigate('admin-group');
+    } else if (command === 'admin-user') {
+      adminUser = adminData.rows.find(row => row.id === id);
+      await navigate('admin-user');
     } else if (command === 'admin-thread') {
       adminThread = adminData.rows.find(row => row.id === id);
       await navigate('admin-thread');
     } else if (command === 'admin-older') {
-      await loadAdmin(screen, stamp, screen === 'admin-group' ? adminData.rows.at(-1).id : adminData.rows[0].cursor);
-    } else if (command === 'search') {
-      const input = document.querySelector('#invite').elements.username;
-      const value = await api('search?q=' + encodeURIComponent(input.value.trim()));
-      if (stamp !== view) return;
-      document.querySelector('#search-results').innerHTML = rows(value.users, user =>
-        `<div class="contact"><strong>${esc(user.username)}</strong>${action('invite-user','invite',user.username)}</div>`);
+      await loadAdmin(screen, stamp, screen === 'admin' ? adminData.rows.at(-1).username : screen === 'admin-user' ? adminData.rows.at(-1).cursor : adminData.rows[0].cursor);
+    } else if (command === 'show-directory-search') {
+      const input = app.querySelector('#directory-search');
+      input.hidden = !input.hidden;
+      if (!input.hidden) input.elements.username.focus();
     } else if (command === 'invite-user') {
       await api('request', { username:id });
       if (stamp !== view) return;
       note('saved');
+      await refresh(stamp);
+    } else if (command === 'delete-self' || command === 'delete-everyone') {
+      await api('delete-message', { id, conversation:selected.conversation, mode:command === 'delete-self' ? 'self' : 'everyone' });
+      if (stamp !== view) return;
+      app.querySelector('.message-actions')?.close();
+      items = items.filter(message => message.id !== id);
+      drawMessages({ prepend:true });
       await refresh(stamp);
     } else if (command === 'save-photo') {
       await savePhoto(id, t('photo_ios'), t('close'));
@@ -664,17 +733,8 @@ app.addEventListener('submit', event => {
     if (form.id === 'admin-login') {
       await api('admin-login', fields);
       if (stamp === view) await navigate('admin');
-    } else if (form.id === 'admin-groups') {
-      await api('admin-groups', { ...fields, legacy:fields.legacy === 'on' });
-      if (stamp !== view) return;
-      await loadAdmin('admin', stamp);
-      note('saved');
-    } else if (form.id === 'activate') {
-      const group = await api('activate', fields);
-      if (stamp !== view) return;
-      forgetSession();
-      groupLabel = group.label;
-      await navigate('inbox');
+    } else if (form.id === 'admin-search') {
+      await loadAdmin('admin',stamp,undefined,fields.query.trim());
     } else if (form.id === 'mute') {
       await api('mute', { conversation:selected.conversation, mode:fields.mode });
       if (stamp !== view) return;
@@ -696,14 +756,16 @@ app.addEventListener('submit', event => {
       const user = await api(authMode, fields);
       if (stamp !== view) return;
       account = user;
+      authMode = 'login';
+      try { localStorage.setItem('calc-pro-account-seen','1'); } catch {}
       restoredAccount = null;
       restorePush(user.id);
       navigate('inbox');
-    } else if (form.id === 'invite') {
-      await api('request', fields);
+    } else if (form.id === 'directory-search') {
+      const value = await api('search?q=' + encodeURIComponent(fields.username.trim()));
       if (stamp !== view) return;
-      form.reset();
-      await refresh(stamp);
+      app.querySelector('#search-results').innerHTML = rows(value.users, user =>
+        `<div class="contact"><strong>${esc(user.username)}</strong>${action('invite-user','invite',user.username)}</div>`, 'search_none');
     } else if (form.id === 'rename') {
       const user = await api('rename', fields);
       if (stamp !== view) return;
@@ -768,7 +830,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) navigate('ca
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(pollingTimer);
-    if (!busy && !pickingPhoto && screen !== 'calc' && screen !== 'history') navigate('calc');
+    if (!busy && !pickingPhoto && screen !== 'calc' && screen !== 'history' && screen !== 'diary') navigate('calc');
   } else {
     registration?.then(worker => worker?.update()).catch(() => {});
     schedule();

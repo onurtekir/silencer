@@ -58,25 +58,6 @@ INSERT OR IGNORE INTO conversation_members(conversation_id,user_id)
  SELECT converse.id,c.connected_user_id FROM connections c JOIN conversations converse
  ON converse.id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id);
 
--- Group profiles leave legacy account IDs and password hashes intact.
-CREATE TABLE IF NOT EXISTS user_groups (
- id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT UNIQUE,
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS group_profiles (
- user_id TEXT PRIMARY KEY REFERENCES users(id),
- group_id TEXT NOT NULL REFERENCES user_groups(id),
- username TEXT NOT NULL COLLATE NOCASE,
- UNIQUE(group_id, username)
-);
-INSERT OR IGNORE INTO user_groups(id,label)
- SELECT 'legacy','Existing accounts' WHERE EXISTS (
-   SELECT 1 FROM users WHERE NOT EXISTS (SELECT 1 FROM group_profiles WHERE user_id=users.id)
- );
-INSERT OR IGNORE INTO group_profiles(user_id,group_id,username)
- SELECT id,'legacy',username FROM users WHERE NOT EXISTS (
-   SELECT 1 FROM group_profiles WHERE user_id=users.id
- );
 CREATE TABLE IF NOT EXISTS admin_sessions (
  token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL
 );
@@ -159,4 +140,25 @@ BEGIN
  AND NOT EXISTS (SELECT 1 FROM chat_preferences cp WHERE cp.conversation_id=NEW.conversation_id
    AND cp.user_id=cm.user_id AND cp.mute<>'off')
  ORDER BY p.created_at DESC LIMIT 20;
+END;
+
+-- Move existing names into one global namespace without changing account IDs.
+CREATE TABLE IF NOT EXISTS account_names (
+ user_id TEXT PRIMARY KEY REFERENCES users(id),
+ username TEXT NOT NULL COLLATE NOCASE UNIQUE
+);
+CREATE TABLE IF NOT EXISTS hidden_messages (
+ message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id),
+ PRIMARY KEY(message_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS deleted_messages (
+ message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS erase_deleted_message
+AFTER INSERT ON deleted_messages
+BEGIN
+ UPDATE messages SET ciphertext='' WHERE id=NEW.message_id;
+ DELETE FROM message_photos WHERE message_id=NEW.message_id;
+ DELETE FROM push_outbox WHERE message_id=NEW.message_id AND state='pending';
 END;

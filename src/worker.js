@@ -1,4 +1,4 @@
-import { adminRoute, groupCode, groupFor, isAdmin, validConversation } from './groups.js';
+import { adminRoute, isAdmin, validConversation } from './admin.js';
 import { photoRoute } from './photos.js';
 import { configurePush, drainPush, maintainPush, queuePushTest, validEndpoint } from './push.js';
 
@@ -62,7 +62,6 @@ async function limited(q, key, windowSeconds, maximum) {
   return !row;
 }
 
-const groupCookie = request => request.headers.get('Cookie')?.match(/(?:^|; *)__Host-calc_group=([a-z0-9_-]{6,64})(?:;|$)/)?.[1];
 const userToken = request => request.headers.get('Cookie')?.match(/(?:^|; *)__Host-calc_session=([a-f0-9]{64})(?:;|$)/)?.[1];
 
 async function authenticate(q, db, path, body, request, ctx) {
@@ -74,8 +73,6 @@ async function authenticate(q, db, path, body, request, ctx) {
   const password = body.password;
   if (!usernamePattern.test(name) || typeof password !== 'string' ||
       password.length === 0 || password.length > 128) return error('credentials_format', 400);
-  const group = await groupFor(q, hash, groupCookie(request));
-  if (!group) return error('group_required', 403);
   let user;
   if (path === 'register') {
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -83,15 +80,15 @@ async function authenticate(q, db, path, body, request, ctx) {
     const id = crypto.randomUUID();
     const statements = await db.batch([
       q(`INSERT INTO users(id,username,password_hash) SELECT ?,?,? WHERE NOT EXISTS
-        (SELECT 1 FROM group_profiles WHERE group_id=? AND username=?)`, id, '~' + id, passwordHash, group.id, name),
-      q(`INSERT INTO group_profiles(user_id,group_id,username) SELECT id,?,? FROM users WHERE id=?`, group.id, name, id)
+        (SELECT 1 FROM account_names WHERE username=?)`, id, '~' + id, passwordHash, name),
+      q(`INSERT INTO account_names(user_id,username) SELECT id,? FROM users WHERE id=?`, name, id)
     ]);
     if (!statements[1].meta.changes) return error('name_taken', 409);
     user = { id, username:name };
   } else {
-    if (await limited(q, 'login:' + await hash(group.id + '/' + name.toLowerCase()), 900, 12)) return error('rate', 429);
-    user = await q(`SELECT u.id,p.username,u.password_hash FROM group_profiles p JOIN users u ON u.id=p.user_id
-      WHERE p.group_id=? AND p.username=?`, group.id, name).first();
+    if (await limited(q, 'login:' + await hash(name.toLowerCase()), 900, 12)) return error('rate', 429);
+    user = await q(`SELECT u.id,p.username,u.password_hash FROM account_names p JOIN users u ON u.id=p.user_id
+      WHERE p.username=?`, name).first();
     const [salt, expected] = user?.password_hash.split(':') ?? ['unknown-user', '0'.repeat(64)];
     const actual = await derive(password, salt, 100000);
     if (!equalHash(actual, expected || '') || !user) return error('credentials', 401);
@@ -110,66 +107,67 @@ async function authenticate(q, db, path, body, request, ctx) {
     );
   }
   await db.batch(sessions);
-  return json({ id: user.id, username: user.username, group:group.label }, 200, {
+  return json({ id: user.id, username: user.username }, 200, {
     'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400)
   });
 }
 
-const pending = `id=? AND receiver_id=? AND status='pending' AND EXISTS (
-  SELECT 1 FROM group_profiles a JOIN group_profiles b ON b.group_id=a.group_id
-  WHERE a.user_id=sender_id AND b.user_id=receiver_id)`;
+const pending = "id=? AND receiver_id=? AND status='pending'";
+const visibleMessage = `NOT EXISTS (SELECT 1 FROM deleted_messages d WHERE d.message_id=m.id)
+  AND NOT EXISTS (SELECT 1 FROM hidden_messages h WHERE h.message_id=m.id AND h.user_id=?)`;
 const peerAccess = `SELECT other.user_id FROM conversation_members mine
   JOIN conversation_members other ON other.conversation_id=mine.conversation_id AND other.user_id<>mine.user_id
   JOIN connections c ON c.user_id=mine.user_id AND c.connected_user_id=other.user_id
-  JOIN group_profiles a ON a.user_id=mine.user_id
-  JOIN group_profiles b ON b.user_id=other.user_id AND b.group_id=a.group_id
   WHERE mine.conversation_id=? AND mine.user_id=?
   AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE
     (b.user_id=mine.user_id AND b.blocked_user_id=other.user_id) OR
     (b.user_id=other.user_id AND b.blocked_user_id=mine.user_id))`;
 
-async function connections(q, db, id, group) {
+async function connections(q, db, id) {
   const [, contacts, requests, blocks] = await db.batch([
     q(`INSERT INTO chat_receipts(conversation_id,user_id,delivered)
       SELECT m.conversation_id,?,max(m.rowid) FROM connections c
-      JOIN group_profiles u ON u.user_id=c.connected_user_id AND u.group_id=?
+      JOIN account_names u ON u.user_id=c.connected_user_id
       JOIN messages m ON m.conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
         AND m.sender_id=c.connected_user_id
       LEFT JOIN chat_receipts r ON r.conversation_id=m.conversation_id AND r.user_id=c.user_id
       WHERE c.user_id=? AND m.rowid>coalesce(r.delivered,0)
       GROUP BY m.conversation_id
-      ON CONFLICT(conversation_id,user_id) DO UPDATE SET delivered=max(delivered,excluded.delivered)`, id,group,id),
+      ON CONFLICT(conversation_id,user_id) DO UPDATE SET delivered=max(delivered,excluded.delivered)`, id,id),
     q(`SELECT u.user_id AS id,u.username, min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
       AS conversation, m.created_at AS latestAt, m.ciphertext AS preview,
       EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo,
       EXISTS(SELECT 1 FROM messages n WHERE n.conversation_id=r.conversation_id AND n.sender_id=u.user_id
-        AND n.rowid>r.read_cursor) AS unread
+        AND n.rowid>r.read_cursor AND NOT EXISTS(SELECT 1 FROM deleted_messages d WHERE d.message_id=n.id)
+        AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.message_id=n.id AND h.user_id=c.user_id)) AS unread
       FROM connections c
       LEFT JOIN chat_receipts r ON r.conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
         AND r.user_id=c.user_id
-      LEFT JOIN messages m ON m.rowid=(SELECT max(rowid) FROM messages
-        WHERE conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id))
-      JOIN group_profiles u ON u.user_id=c.connected_user_id AND u.group_id=?
-      WHERE c.user_id=? ORDER BY m.rowid DESC,u.username COLLATE NOCASE`, group,id),
+      LEFT JOIN messages m ON m.rowid=(SELECT max(latest.rowid) FROM messages latest
+        WHERE latest.conversation_id=min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
+        AND NOT EXISTS(SELECT 1 FROM deleted_messages d WHERE d.message_id=latest.id)
+        AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.message_id=latest.id AND h.user_id=c.user_id))
+      JOIN account_names u ON u.user_id=c.connected_user_id
+      WHERE c.user_id=? ORDER BY m.rowid DESC,u.username COLLATE NOCASE`, id),
     q(`SELECT r.id,u.user_id AS peer,u.username,r.receiver_id=? AS incoming FROM connection_requests r
-      JOIN group_profiles u ON u.user_id=CASE WHEN r.sender_id=? THEN r.receiver_id ELSE r.sender_id END AND u.group_id=?
-      WHERE (r.sender_id=? OR r.receiver_id=?) AND r.status='pending' ORDER BY r.created_at DESC`, id,id,group,id,id),
-    q(`SELECT u.user_id AS id,u.username FROM blocked_users b JOIN group_profiles u ON u.user_id=b.blocked_user_id AND u.group_id=?
-      WHERE b.user_id=? ORDER BY u.username COLLATE NOCASE`, group,id)
+      JOIN account_names u ON u.user_id=CASE WHEN r.sender_id=? THEN r.receiver_id ELSE r.sender_id END
+      WHERE (r.sender_id=? OR r.receiver_id=?) AND r.status='pending' ORDER BY r.created_at DESC`, id,id,id,id),
+    q(`SELECT u.user_id AS id,u.username FROM blocked_users b JOIN account_names u ON u.user_id=b.blocked_user_id
+      WHERE b.user_id=? ORDER BY u.username COLLATE NOCASE`, id)
   ]);
   return json({ connections: contacts.results, requests: requests.results, blocked: blocks.results });
 }
 
-async function changeConnection(q, db, path, body, me, group) {
+async function changeConnection(q, db, path, body, me) {
   if (path === 'request') {
     const name = username(body.username);
     if (!usernamePattern.test(name)) return error('name_format', 400);
     const inserted = await q(`INSERT INTO connection_requests(id,sender_id,receiver_id)
-      SELECT ?,?,u.user_id FROM group_profiles u WHERE u.group_id=? AND u.username=? AND u.user_id<>?
+      SELECT ?,?,u.user_id FROM account_names u WHERE u.username=? AND u.user_id<>?
       AND NOT EXISTS (SELECT 1 FROM connections WHERE user_id=? AND connected_user_id=u.user_id)
       AND NOT EXISTS (SELECT 1 FROM blocked_users WHERE (user_id=? AND blocked_user_id=u.user_id)
         OR (user_id=u.user_id AND blocked_user_id=?))
-      ON CONFLICT DO NOTHING RETURNING id`, crypto.randomUUID(), me, group, name, me, me, me, me).first();
+      ON CONFLICT DO NOTHING RETURNING id`, crypto.randomUUID(), me, name, me, me, me, me).first();
     return inserted ? json({ ok: true }) : error('request_unavailable', 409);
   }
   if (typeof body.id !== 'string' || !identifier.test(body.id)) return error('invalid', 400);
@@ -197,7 +195,7 @@ async function changeConnection(q, db, path, body, me, group) {
   }
   const peer = body.id;
   if (peer === me) return error('invalid', 400);
-  if (!await q('SELECT 1 FROM group_profiles WHERE user_id=? AND group_id=?', peer, group).first()) {
+  if (!await q('SELECT 1 FROM account_names WHERE user_id=?', peer).first()) {
     return error('not_found', 404);
   }
   if (path === 'unblock') {
@@ -233,16 +231,16 @@ async function searchMessages(q, url, me) {
   if (around !== null) {
     const cursor = Number(around);
     const { results } = await q(`WITH access AS (${peerAccess}), target AS (
-      SELECT rowid FROM messages WHERE conversation_id=? AND rowid=?
+      SELECT rowid FROM messages m WHERE conversation_id=? AND rowid=? AND ${visibleMessage}
     ), nearby AS (
-      SELECT rowid FROM (SELECT rowid FROM messages WHERE conversation_id=? AND rowid<=? ORDER BY rowid DESC LIMIT 6)
+      SELECT rowid FROM (SELECT rowid FROM messages m WHERE conversation_id=? AND rowid<=? AND ${visibleMessage} ORDER BY rowid DESC LIMIT 6)
       UNION ALL
-      SELECT rowid FROM (SELECT rowid FROM messages WHERE conversation_id=? AND rowid>? ORDER BY rowid ASC LIMIT 5)
+      SELECT rowid FROM (SELECT rowid FROM messages m WHERE conversation_id=? AND rowid>? AND ${visibleMessage} ORDER BY rowid ASC LIMIT 5)
     )
     SELECT m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,m.created_at AS created,
       EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo
     FROM access CROSS JOIN target CROSS JOIN nearby JOIN messages m ON m.rowid=nearby.rowid
-    ORDER BY m.rowid`, conversation, me, conversation, cursor, conversation, cursor, conversation, cursor).all();
+    ORDER BY m.rowid`, conversation, me, conversation, cursor, me, conversation, cursor, me, conversation, cursor, me).all();
     return results.length ? json({ messages:results }) : error('not_found',404);
   }
 
@@ -250,8 +248,8 @@ async function searchMessages(q, url, me) {
   const { results } = await q(`WITH access AS (${peerAccess})
     SELECT m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,m.created_at AS created
     FROM access LEFT JOIN messages m ON m.conversation_id=? AND m.rowid<?
-      AND instr(${searchableMessage},?)>0
-    ORDER BY m.rowid DESC LIMIT 26`, conversation,me,conversation,Number(before ?? '999999999999999'),normalized).all();
+      AND ${visibleMessage} AND instr(${searchableMessage},?)>0
+    ORDER BY m.rowid DESC LIMIT 26`, conversation,me,conversation,Number(before ?? '999999999999999'),me,normalized).all();
   if (!results.length) return error('not_found',404);
   const matches = results.filter(row => row.id);
   return json({ messages:matches.slice(0,25), more:matches.length>25 });
@@ -280,15 +278,20 @@ async function messages(q, url, method, body, me, onMessage) {
       LEFT JOIN chat_preferences peer_state ON peer_state.conversation_id=? AND peer_state.user_id=access.user_id
       LEFT JOIN chat_preferences my_state ON my_state.conversation_id=? AND my_state.user_id=?
       LEFT JOIN chat_receipts receipt ON receipt.conversation_id=? AND receipt.user_id=access.user_id
-      LEFT JOIN messages m ON m.conversation_id=? ${bound}
-      ORDER BY m.rowid ${direction} LIMIT 51`, conversation, me, conversation, conversation, me, conversation, conversation,
+      LEFT JOIN messages m ON m.conversation_id=? AND ${visibleMessage} ${bound}
+      ORDER BY m.rowid ${direction} LIMIT 51`, conversation, me, conversation, conversation, me, conversation, conversation, me,
       ...(cursor === null ? [] : [Number(cursor)])).all();
     if (!results.length) return error('not_found', 404);
     const { lastSeen, typing, peerMuted, mute, delivered, readCursor } = results[0];
     const items = results.filter(row => row.id).map(({ peer, lastSeen, typing, peerMuted, mute, delivered, readCursor, ...row }) => row);
     const more = items.length > 50;
     const page = items.slice(0, 50);
-    return json({ messages: after === null ? page.reverse() : page, more, state:{ lastSeen, typing, peerMuted, mute, delivered, readCursor } });
+    const removed = after === null ? [] : (await q(`SELECT d.message_id AS id FROM deleted_messages d
+      JOIN messages m ON m.id=d.message_id WHERE m.conversation_id=? AND EXISTS(${peerAccess})
+      UNION SELECT h.message_id AS id FROM hidden_messages h JOIN messages m ON m.id=h.message_id
+      WHERE m.conversation_id=? AND h.user_id=? AND EXISTS(${peerAccess})`,
+      conversation,conversation,me,conversation,me,conversation,me).all()).results.map(row => row.id);
+    return json({ messages: after === null ? page.reverse() : page, removed, more, state:{ lastSeen, typing, peerMuted, mute, delivered, readCursor } });
   }
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text || text.length > 4000 || typeof body.id !== 'string' || !identifier.test(body.id)) return error('invalid', 400);
@@ -299,7 +302,7 @@ async function messages(q, url, method, body, me, onMessage) {
     RETURNING id`, body.id, conversation, me, text, conversation, me).first();
   if (!saved) {
     const prior = await q(`SELECT id FROM messages WHERE id=? AND conversation_id=? AND sender_id=?
-      AND ciphertext=? AND EXISTS(${peerAccess})`, body.id, conversation, me, text, conversation, me).first();
+      AND ciphertext=? AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE message_id=messages.id) AND EXISTS(${peerAccess})`, body.id, conversation, me, text, conversation, me).first();
     return prior ? json({ ok: true }) : error('not_found', 404);
   }
   onMessage(body.id);
@@ -312,13 +315,13 @@ async function route(request, env, ctx, url) {
   const db = env.DB;
   const q = (sql, ...values) => db.prepare(sql).bind(...values);
   if (method === 'GET' && path === 'health') {
-    await q('SELECT 1 FROM user_groups LIMIT 1').first();
-    return json({ ok: true, version: '0.2.2' });
+    await q('SELECT 1 FROM account_names LIMIT 1').first();
+    return json({ ok: true, version: '0.3.0' });
   }
-  const getRoutes = ['me', 'connections', 'messages', 'message-search', 'read-times', 'push', 'activate', 'search', 'photo',
-    'admin-groups', 'admin-conversations', 'admin-messages', 'admin-photo'];
+  const getRoutes = ['me', 'connections', 'messages', 'message-search', 'read-times', 'push', 'search', 'photo',
+    'admin-users', 'admin-conversations', 'admin-messages', 'admin-photo'];
   const postRoutes = ['register', 'login', 'rename', 'logout', 'request', 'respond',
-    'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'activate', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'admin-groups'];
+    'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'delete-message'];
   if (![...getRoutes, ...postRoutes].includes(path)) return error('not_found', 404);
   if (!(method === 'GET' && getRoutes.includes(path) || method === 'POST' && postRoutes.includes(path))) {
     return error('method', 405);
@@ -341,25 +344,11 @@ async function route(request, env, ctx, url) {
     return photoRoute({ ...photoContext, admin:true });
   }
   if (path.startsWith('admin-')) return adminRoute({ q, hash, equalHash, limited, json, error, request, env, path, body, url });
-  if (path === 'activate') {
-    if (method === 'POST' && await limited(q, 'activate:' + await hash(request.headers.get('CF-Connecting-IP') || 'local'), 900, 25)) {
-      return error('rate', 429);
-    }
-    const code = method === 'GET' ? groupCookie(request) : groupCode(body.code);
-    const group = await groupFor(q, hash, code);
-    if (!group) return error(method === 'GET' ? 'group_required' : 'group_invalid', method === 'GET' ? 403 : 400);
-    if (method === 'GET') return json({ label:group.label });
-    const previous = userToken(request);
-    if (previous) await q(`UPDATE devices SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=? AND user_id NOT IN
-      (SELECT user_id FROM group_profiles WHERE group_id=?)`, await hash(previous), group.id).run();
-    return json({ label:group.label }, 200, { 'Set-Cookie':
-      `__Host-calc_group=${code}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000` });
-  }
-  if (path === 'login' || path === 'register') return authenticate(q, db, path, body, request, ctx);
+  if (path === 'login' || path === 'register') return authenticate(q,db,path,body,request,ctx);
   const token = userToken(request);
   if (!token) return error('auth', 401);
-  const me = await q(`SELECT u.user_id AS id,u.username,d.id AS device,u.group_id,g.label AS group_label,d.last_seen
-    FROM devices d JOIN group_profiles u ON u.user_id=d.user_id JOIN user_groups g ON g.id=u.group_id
+  const me = await q(`SELECT u.user_id AS id,u.username,d.id AS device,d.last_seen
+    FROM devices d JOIN account_names u ON u.user_id=d.user_id
     WHERE d.token_hash=? AND d.revoked_at IS NULL AND d.created_at>datetime('now','-30 days')`, await hash(token)).first();
   if (!me) return error('auth', 401);
   if (path === 'logout') {
@@ -371,8 +360,8 @@ async function route(request, env, ctx, url) {
       (!me.last_seen || Date.now() - Date.parse(me.last_seen.replace(' ','T') + 'Z') > 30000)) {
     await q('UPDATE devices SET last_seen=CURRENT_TIMESTAMP WHERE id=?', me.device).run();
   }
-  if (path === 'me') return json({ id:me.id, username:me.username, group:me.group_label });
-  if (path === 'connections') return connections(q, db, me.id, me.group_id);
+  if (path === 'me') return json({ id:me.id, username:me.username });
+  if (path === 'connections') return connections(q, db, me.id);
   if (path === 'messages') return messages(q, url, method, body, me.id, onMessage);
   if (path === 'message-search') {
     if (await limited(q, 'message-search:' + me.id, 60, 30)) return error('rate',429);
@@ -392,6 +381,24 @@ async function route(request, env, ctx, url) {
     if (!results.length) return error('not_found', 404);
     return json({ ranges:results.filter(row => row.readAt) });
   }
+  if (path === 'delete-message') {
+    const { id, conversation, mode } = body;
+    if (typeof id !== 'string' || !identifier.test(id) || !validConversation(conversation) ||
+        !['self','everyone'].includes(mode)) return error('invalid',400);
+    const access = `SELECT m.id FROM messages m WHERE m.id=? AND m.conversation_id=? AND EXISTS(${peerAccess})`;
+    const parameters = [id,conversation,conversation,me.id];
+    if (mode === 'everyone') {
+      const owned = await q(`${access} AND m.sender_id=?`,...parameters,me.id).first();
+      if (!owned) return error('not_found',404);
+      await q(`INSERT OR IGNORE INTO deleted_messages(message_id) ${access} AND m.sender_id=?`,
+        ...parameters,me.id).run();
+    } else {
+      if (!await q(access,...parameters).first()) return error('not_found',404);
+      await q(`INSERT OR IGNORE INTO hidden_messages(message_id,user_id) SELECT item.id,? FROM (${access}) item`,
+        me.id,...parameters).run();
+    }
+    return json({ok:true});
+  }
   if (path === 'receipt') {
     const { conversation, cursor, read } = body;
     if (!validConversation(conversation) || !Number.isSafeInteger(cursor) || cursor < 1 || typeof read !== 'boolean') {
@@ -400,20 +407,21 @@ async function route(request, env, ctx, url) {
     const saved = await q(`INSERT INTO chat_receipts(conversation_id,user_id,delivered,read_cursor)
       SELECT ?,?,m.rowid,CASE WHEN ? THEN m.rowid ELSE 0 END FROM messages m
       JOIN (${peerAccess}) peer ON peer.user_id=m.sender_id
-      WHERE m.conversation_id=? AND m.rowid=?
+      WHERE m.conversation_id=? AND m.rowid=? AND ${visibleMessage}
       ON CONFLICT(conversation_id,user_id) DO UPDATE SET delivered=max(delivered,excluded.delivered),
         read_cursor=max(read_cursor,excluded.read_cursor) RETURNING delivered`,
-      conversation, me.id, Number(read), conversation, me.id, conversation, cursor).first();
+      conversation, me.id, Number(read), conversation, me.id, conversation, cursor, me.id).first();
     return saved ? json({ ok:true }) : error('not_found', 404);
   }
   if (path === 'photo') return photoRoute({ ...photoContext, me:me.id });
   if (path === 'search') {
+    if (await limited(q,'user-search:' + me.id,60,30)) return error('rate',429);
     const term = username(url.searchParams.get('q'));
     if (term.length < 2 || !/^[a-zA-Z0-9_.-]{2,32}$/.test(term)) return error('name_format', 400);
-    const { results } = await q(`SELECT username FROM group_profiles p WHERE group_id=? AND user_id<>?
+    const { results } = await q(`SELECT username FROM account_names p WHERE user_id<>?
       AND username LIKE ? ESCAPE '!' AND NOT EXISTS (SELECT 1 FROM blocked_users b
       WHERE (b.user_id=? AND b.blocked_user_id=p.user_id) OR (b.user_id=p.user_id AND b.blocked_user_id=?))
-      ORDER BY username LIMIT 20`, me.group_id, me.id, term.replaceAll('_','!_') + '%', me.id, me.id).all();
+      ORDER BY username LIMIT 20`, me.id, term.replaceAll('_','!_') + '%', me.id, me.id).all();
     return json({ users:results });
   }
   if (path === 'typing' || path === 'mute') {
@@ -434,7 +442,7 @@ async function route(request, env, ctx, url) {
   if (path === 'rename') {
     const name = username(body.username);
     if (!usernamePattern.test(name)) return error('name_format', 400);
-    const renamed = await q('UPDATE OR IGNORE group_profiles SET username=? WHERE user_id=? RETURNING username', name, me.id).first();
+    const renamed = await q('UPDATE OR IGNORE account_names SET username=? WHERE user_id=? RETURNING username', name, me.id).first();
     return renamed ? json(renamed) : error('name_taken', 409);
   }
   if (path === 'push') {
@@ -480,7 +488,7 @@ async function route(request, env, ctx, url) {
     ]);
     return json({ ok: true });
   }
-  return changeConnection(q, db, path, body, me.id, me.group_id);
+  return changeConnection(q, db, path, body, me.id);
 }
 
 export default {

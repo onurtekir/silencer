@@ -28,9 +28,9 @@ export async function photoRoute({ q, db, env, request, url, me, peerAccess, jso
   const id = url.searchParams.get('id');
   if (!id || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return error('invalid', 400);
   if (request.method === 'GET') {
-    const filter = admin ? '' : `AND EXISTS(${peerAccess.replace('mine.conversation_id=?','mine.conversation_id=m.conversation_id')})`;
+    const filter = admin ? '' : `AND EXISTS(${peerAccess.replace('mine.conversation_id=?','mine.conversation_id=m.conversation_id')}) AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.message_id=m.id AND h.user_id=?)`;
     const row = await q(`SELECT m.conversation_id,p.iv,p.encrypted FROM message_photos p
-      JOIN messages m ON m.id=p.message_id WHERE p.message_id=? ${filter}`, id, ...(admin ? [] : [me])).first();
+      JOIN messages m ON m.id=p.message_id WHERE p.message_id=? ${filter}`, id, ...(admin ? [] : [me,me])).first();
     if (!row) return error('not_found', 404);
     if (admin) await q('INSERT INTO admin_reads(id,conversation_id) VALUES (?,?)',
       crypto.randomUUID(), row.conversation_id).run();
@@ -57,6 +57,7 @@ export async function photoRoute({ q, db, env, request, url, me, peerAccess, jso
       WHERE EXISTS(${peerAccess}) ON CONFLICT(id) DO NOTHING`, id, conversation, me, conversation, me),
     q(`INSERT INTO message_photos(message_id,iv,encrypted)
       SELECT id,?,? FROM messages WHERE id=? AND conversation_id=? AND sender_id=? AND ciphertext=''
+      AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE message_id=messages.id)
       AND EXISTS(${peerAccess}) ON CONFLICT(message_id) DO NOTHING`, iv.buffer, encrypted, id, conversation, me, conversation, me)
   ]);
   if (photo.meta.changes) {

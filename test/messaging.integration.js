@@ -8,7 +8,6 @@ if (!base || !['localhost', '127.0.0.1'].includes(new URL(base).hostname)) {
 const origin = new URL(base).origin;
 const adminPassword = process.env.SILENCER_TEST_ADMIN_PASSWORD;
 if (!adminPassword) throw new Error('Set SILENCER_TEST_ADMIN_PASSWORD to the isolated Worker admin password.');
-const suiteGroup = name => 'g-' + name;
 const password = 'Reusable in isolated tests only 5';
 const name = () => 'test-' + crypto.randomUUID().slice(0, 12);
 const conversationURL = (conversation, query = '') => 'messages?conversation=' + encodeURIComponent(conversation) + query;
@@ -29,7 +28,7 @@ function client() {
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     if (response.headers.has('Set-Cookie')) {
       const setCookie = response.headers.get('Set-Cookie');
-      assert.match(setCookie, /^__Host-calc_(session|admin|group)=[a-z0-9_-]*; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+      assert.match(setCookie, /^__Host-calc_(session|admin)=[a-z0-9_-]*; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
       const key = setCookie.split('=')[0];
       if (setCookie.endsWith('Max-Age=0')) cookies.delete(key);
       else cookies.set(key, setCookie.split(';')[0]);
@@ -41,21 +40,11 @@ function client() {
 test('D1 sessions, approval, bidirectional messages, pagination and access revocation', async () => {
   const alice = client(), bob = client(), outsider = client();
   const aliceName = name(), bobName = name();
-  assert.equal((await alice('health')).version, '0.2.2');
+  assert.equal((await alice('health')).version, '0.3.0');
   const admin = client();
-  await alice('admin-groups', undefined, 401);
+  await alice('admin-users', undefined, 401);
   await admin('admin-login', { password:adminPassword });
-  const code = suiteGroup(name());
-  const otherCode = suiteGroup(name());
-  const group = await admin('admin-groups', { code, label:'North' }, 201);
-  const otherGroup = await admin('admin-groups', { code:otherCode, label:'South' }, 201);
-  const emptyGroup = (await admin('admin-groups')).groups.find(row => row.id === group.id);
-  assert.deepEqual(emptyGroup, { id:group.id, label:'North', active:1, members:0, chats:0, recentMessages:0 });
-  await alice('activate', undefined, 403);
-  await alice('activate', { code:'not-a-real-code' }, 400);
-  await alice('register', { username:aliceName, password }, 403);
-  for (const user of [alice,bob,outsider]) await user('activate', { code });
-  assert.equal((await alice('activate')).label, 'North');
+  assert.deepEqual((await admin('admin-users?q=' + aliceName)).users, []);
   await alice('connections', undefined, 401);
   await alice('register', { username:aliceName, password }, 403, 'https://another-origin.example');
   await alice('register', { username:aliceName, password:'' }, 400);
@@ -63,11 +52,9 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   const shortPassword = '1234';
   const b = await bob('register', { username:bobName, password:shortPassword });
   await outsider('register', { username:aliceName.toUpperCase(), password }, 409);
-  await outsider('activate', { code:otherCode });
-  const sameName = await outsider('register', { username:aliceName.toUpperCase(), password });
-  assert.notEqual(sameName.id, a.id);
-  assert.deepEqual((await outsider('search?q=' + bobName)).users, []);
-  await outsider('request', { username:bobName }, 409);
+  await outsider('register', { username:name(), password });
+  assert.deepEqual((await admin('admin-users?q=' + aliceName.toUpperCase())).users, [{ id:a.id,username:aliceName }]);
+  assert.deepEqual((await outsider('search?q=' + bobName)).users, [{ username:bobName }]);
   await bob('rename', { username:aliceName }, 409);
   const renamed = name();
   assert.equal((await bob('rename', { username:renamed })).username, renamed);
@@ -134,7 +121,7 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   await bob('messages', reply, 201);
   assert.equal((await alice(conversationURL(conversation, '&after=' + cursor))).messages[0].text, reply.text);
   for (let i = 0; i < 50; i++) {
-    await (i % 2 ? alice : bob)('messages', { conversation, id:crypto.randomUUID(), text:'page ' + i }, 201);
+    await (i % 2 && i >= 2 ? alice : bob)('messages', { conversation, id:crypto.randomUUID(), text:'page ' + i }, 201);
   }
   const page = await alice(conversationURL(conversation));
   assert.equal(page.messages.length, 50);
@@ -186,21 +173,30 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
   await alice('admin-photo?id=' + photoId, undefined, 401);
   assert.deepEqual(await admin('admin-photo?id=' + photoId), jpeg);
   assert.equal((await bob(conversationURL(conversation))).messages.at(-1).photo, 1);
-  const overview = (await admin('admin-groups')).groups;
-  assert.deepEqual(overview.find(row => row.id === group.id),
-    { id:group.id, label:'North', active:1, members:2, chats:1, recentMessages:53 });
-  assert.deepEqual(overview.find(row => row.id === otherGroup.id),
-    { id:otherGroup.id, label:'South', active:1, members:1, chats:0, recentMessages:0 });
-  const adminChat = (await admin('admin-conversations?group=' + group.id)).conversations[0];
+  const adminChat = (await admin('admin-conversations?user=' + a.id)).conversations[0];
   assert.equal(adminChat.id, conversation);
+  assert.equal(adminChat.target, renamed);
+  assert.equal(adminChat.total, 53);
+  assert.equal(adminChat.unread, 27);
   assert.match(adminChat.latestAt, /^\d{4}-\d{2}-\d{2}/);
   const review = await admin('admin-messages?conversation=' + encodeURIComponent(conversation));
   assert.equal(review.messages.at(-1).id, photoId);
+  await outsider('delete-message', { conversation,id:first.id,mode:'self' },404);
+  await bob('delete-message',{ conversation,id:first.id,mode:'everyone' },404);
+  await bob('delete-message',{ conversation,id:photoId,mode:'self' });
+  assert((await bob(conversationURL(conversation,'&after='+cursor))).removed.includes(photoId));
+  await bob(photo,undefined,404);
+  assert.deepEqual(await alice(photo),jpeg);
+  await alice('delete-message',{ conversation,id:photoId,mode:'everyone' });
+  assert((await alice(conversationURL(conversation,'&after='+cursor))).removed.includes(photoId));
+  await alice(photo,undefined,404);
+  await admin('admin-photo?id='+photoId,undefined,404);
+  assert.equal((await admin('admin-conversations?user=' + a.id)).conversations[0].total,52);
+  await alice('delete-message',{ conversation,id:reply.id,mode:'self' });
+  assert(!(await alice(conversationURL(conversation,'&before='+page.messages[0].cursor))).messages.some(message=>message.id===reply.id));
+  assert((await bob(conversationURL(conversation,'&before='+page.messages[0].cursor))).messages.some(message=>message.id===reply.id));
   await admin('admin-logout', {});
-  await admin('admin-groups', undefined, 401);
-  await outsider('activate', { code });
-  await outsider('me', undefined, 401);
-  assert.equal((await outsider('login', { username:aliceName, password })).id, a.id);
+  await admin('admin-users', undefined, 401);
 
   await bob('remove', { id:a.id });
   await alice(conversationURL(conversation), undefined, 404);
@@ -219,11 +215,6 @@ test('D1 sessions, approval, bidirectional messages, pagination and access revoc
 test('bounded login attempts', async () => {
   const attacker = client();
   const username = name();
-  const admin = client();
-  await admin('admin-login', { password:adminPassword });
-  const code = suiteGroup(name());
-  await admin('admin-groups', { code, label:'Rate limit test' }, 201);
-  await attacker('activate', { code });
   for (let i = 0; i < 12; i++) await attacker('login', { username, password }, 401);
   await attacker('login', { username, password }, 429);
 });
