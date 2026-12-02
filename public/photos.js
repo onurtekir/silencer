@@ -69,3 +69,91 @@ export async function savePhoto(id, instructions, closeLabel) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+
+export function openVoiceRecorder(container, { t, esc, conversation, onSent }) {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') throw new Error('audio_unavailable');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'message-actions voice-dialog';
+  dialog.innerHTML = `<h2>${esc(t('voice'))}</h2><p role="status">${esc(t('loading'))}</p>
+    <audio controls hidden></audio><div>
+    <button type="button" data-stop disabled>${esc(t('audio_stop'))}</button>
+    <button type="button" data-send hidden>${esc(t('send'))}</button>
+    <button type="button" data-close>${esc(t('cancel_dialog'))}</button></div>`;
+  const status = dialog.querySelector('[role="status"]');
+  const stop = dialog.querySelector('[data-stop]');
+  const send = dialog.querySelector('[data-send]');
+  let stream, recorder, timer, preview, blob, sending = false, cancelled = false;
+  const release = () => {
+    clearTimeout(timer);
+    stream?.getTracks().forEach(track => track.stop());
+  };
+  const stopWhenHidden = () => { if (document.hidden && recorder?.state === 'recording') recorder.stop(); };
+  const close = () => {
+    document.removeEventListener('visibilitychange',stopWhenHidden);
+    cancelled = true;
+    if (recorder?.state === 'recording') recorder.stop();
+    release();
+    if (preview) URL.revokeObjectURL(preview);
+    dialog.remove();
+  };
+  dialog.addEventListener('click',event => event.stopPropagation());
+  dialog.addEventListener('close',close,{once:true});
+  dialog.addEventListener('cancel',event => { if (sending) event.preventDefault(); });
+  dialog.querySelector('[data-close]').onclick = () => { if (!sending) dialog.close(); };
+  stop.onclick = () => { if (recorder?.state === 'recording') recorder.stop(); };
+  const id = crypto.randomUUID();
+  send.onclick = async () => {
+    if (!blob || sending) return;
+    sending = send.disabled = true;
+    status.textContent = t('loading');
+    try {
+      const response = await fetch('/api/audio?conversation=' + encodeURIComponent(conversation) + '&id=' + id,{
+        method:'POST',body:blob,headers:{'Content-Type':blob.type},cache:'no-store'
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'server');
+      dialog.close();
+      onSent();
+    } catch (failure) {
+      status.textContent = t(failure instanceof TypeError ? 'network' : failure.message);
+      sending = send.disabled = false;
+    }
+  };
+  container.append(dialog);
+  dialog.showModal();
+  document.addEventListener('visibilitychange',stopWhenHidden);
+  navigator.mediaDevices.getUserMedia({audio:true}).then(input => {
+    stream = input;
+    if (cancelled) { release(); return; }
+    const mime = ['audio/mp4;codecs=mp4a.40.2','audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus']
+      .find(type => MediaRecorder.isTypeSupported(type));
+    if (!mime) throw new Error('audio_unavailable');
+    recorder = new MediaRecorder(stream,{mimeType:mime,audioBitsPerSecond:48000});
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onerror = () => {
+      release();
+      stop.disabled = true;
+      status.textContent = t('audio_format');
+    };
+    recorder.onstop = () => {
+      release();
+      if (cancelled) return;
+      stop.hidden = true;
+      blob = new Blob(chunks,{type:mime});
+      if (!blob.size || blob.size>768*1024) { status.textContent=t('audio_format'); return; }
+      preview = URL.createObjectURL(blob);
+      const audio = dialog.querySelector('audio');
+      audio.src = preview;
+      audio.hidden = send.hidden = false;
+      status.textContent = t('audio_ready');
+    };
+    recorder.start();
+    stop.disabled = false;
+    status.textContent = t('audio_recording');
+    timer = setTimeout(() => stop.click(),45000);
+  }).catch(failure => {
+    release();
+    if (!cancelled) status.textContent = t(failure.name === 'NotAllowedError' ? 'audio_permission' : 'audio_unavailable');
+  });
+  return close;
+}

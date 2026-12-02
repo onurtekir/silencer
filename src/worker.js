@@ -1,5 +1,5 @@
 import { adminRoute, isAdmin, validConversation } from './admin.js';
-import { photoRoute } from './photos.js';
+import { photoRoute, messageExtras } from './photos.js';
 import { configurePush, drainPush, maintainPush, queuePushTest, validEndpoint } from './push.js';
 
 const encoder = new TextEncoder();
@@ -107,7 +107,8 @@ async function authenticate(q, db, path, body, request, ctx) {
     );
   }
   await db.batch(sessions);
-  return json({ id: user.id, username: user.username }, 200, {
+  const profile = await q('SELECT display_name AS displayName FROM account_display_names WHERE user_id=?',user.id).first();
+  return json({ id:user.id, username:user.username, displayName:profile?.displayName ?? null }, 200, {
     'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400)
   });
 }
@@ -136,7 +137,7 @@ async function connections(q, db, id) {
       ON CONFLICT(conversation_id,user_id) DO UPDATE SET delivered=max(delivered,excluded.delivered)`, id,id),
     q(`SELECT u.user_id AS id,u.username, min(c.user_id,c.connected_user_id)||':'||max(c.user_id,c.connected_user_id)
       AS conversation, m.created_at AS latestAt, m.ciphertext AS preview,
-      EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo,
+      EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo, ${messageExtras},
       EXISTS(SELECT 1 FROM messages n WHERE n.conversation_id=r.conversation_id AND n.sender_id=u.user_id
         AND n.rowid>r.read_cursor AND NOT EXISTS(SELECT 1 FROM deleted_messages d WHERE d.message_id=n.id)
         AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.message_id=n.id AND h.user_id=c.user_id)) AS unread
@@ -238,7 +239,7 @@ async function searchMessages(q, url, me) {
       SELECT rowid FROM (SELECT rowid FROM messages m WHERE conversation_id=? AND rowid>? AND ${visibleMessage} ORDER BY rowid ASC LIMIT 5)
     )
     SELECT m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,m.created_at AS created,
-      EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo
+      EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo, ${messageExtras}
     FROM access CROSS JOIN target CROSS JOIN nearby JOIN messages m ON m.rowid=nearby.rowid
     ORDER BY m.rowid`, conversation, me, conversation, cursor, me, conversation, cursor, me, conversation, cursor, me).all();
     return results.length ? json({ messages:results }) : error('not_found',404);
@@ -255,7 +256,7 @@ async function searchMessages(q, url, me) {
   return json({ messages:matches.slice(0,25), more:matches.length>25 });
 }
 
-async function messages(q, url, method, body, me, onMessage) {
+async function messages(q, db, url, method, body, me, onMessage) {
   const conversation = method === 'GET' ? url.searchParams.get('conversation') : body.conversation;
   if (!validConversation(conversation)) return error('invalid', 400);
   if (method === 'GET') {
@@ -269,7 +270,7 @@ async function messages(q, url, method, body, me, onMessage) {
     const bound = cursor === null ? '' : `AND m.rowid ${before !== null ? '<' : '>'} ?`;
     const { results } = await q(`WITH access AS (${peerAccess})
       SELECT access.user_id AS peer,m.rowid AS cursor,m.id,m.sender_id AS sender,m.ciphertext AS text,
-        m.created_at AS created, EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo,
+        m.created_at AS created, EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo, ${messageExtras},
         (SELECT MAX(d.last_seen) FROM devices d WHERE d.user_id=access.user_id) AS lastSeen,
         COALESCE(receipt.delivered,0) AS delivered, COALESCE(receipt.read_cursor,0) AS readCursor,
         COALESCE(peer_state.typing_until>unixepoch(),0) AS typing,
@@ -292,6 +293,28 @@ async function messages(q, url, method, body, me, onMessage) {
       WHERE m.conversation_id=? AND h.user_id=? AND EXISTS(${peerAccess})`,
       conversation,conversation,me,conversation,me,conversation,me).all()).results.map(row => row.id);
     return json({ messages: after === null ? page.reverse() : page, removed, more, state:{ lastSeen, typing, peerMuted, mute, delivered, readCursor } });
+  }
+  if (body.location !== undefined) {
+    const { latitude, longitude } = body.location || {};
+    if (typeof body.id !== 'string' || !identifier.test(body.id) ||
+        !Number.isFinite(latitude) || Math.abs(latitude)>90 ||
+        !Number.isFinite(longitude) || Math.abs(longitude)>180) return error('invalid',400);
+    const [message,location] = await db.batch([
+      q(`INSERT INTO messages(id,conversation_id,sender_id,ciphertext)
+        SELECT ?,?,?,''
+        WHERE EXISTS(${peerAccess}) ON CONFLICT(id) DO NOTHING`,body.id,conversation,me,conversation,me),
+      q(`INSERT INTO message_locations(message_id,latitude,longitude)
+        SELECT id,?,? FROM messages WHERE id=? AND conversation_id=? AND sender_id=? AND ciphertext=''
+        AND NOT EXISTS(SELECT 1 FROM message_photos WHERE message_id=messages.id)
+        AND NOT EXISTS(SELECT 1 FROM message_audio WHERE message_id=messages.id)
+        AND NOT EXISTS(SELECT 1 FROM deleted_messages WHERE message_id=messages.id)
+        AND EXISTS(${peerAccess}) ON CONFLICT DO NOTHING`,latitude,longitude,body.id,conversation,me,conversation,me)
+    ]);
+    if (location.meta.changes) { onMessage(body.id); return json({ok:true},201); }
+    if (!message.meta.changes && await q(`SELECT 1 FROM message_locations l JOIN messages m ON m.id=l.message_id
+      WHERE l.message_id=? AND m.conversation_id=? AND m.sender_id=? AND l.latitude=? AND l.longitude=?
+      AND EXISTS(${peerAccess})`,body.id,conversation,me,latitude,longitude,conversation,me).first()) return json({ok:true});
+    return error('not_found',404);
   }
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   if (!text || text.length > 4000 || typeof body.id !== 'string' || !identifier.test(body.id)) return error('invalid', 400);
@@ -318,20 +341,20 @@ async function route(request, env, ctx, url) {
     await q('SELECT 1 FROM account_names LIMIT 1').first();
     return json({ ok: true, version: '0.3.0' });
   }
-  const getRoutes = ['me', 'connections', 'messages', 'message-search', 'read-times', 'push', 'search', 'photo',
-    'admin-users', 'admin-conversations', 'admin-messages', 'admin-photo'];
-  const postRoutes = ['register', 'login', 'rename', 'logout', 'request', 'respond',
-    'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'typing', 'mute', 'photo', 'admin-login', 'admin-logout', 'delete-message'];
+  const getRoutes = ['me', 'connections', 'messages', 'message-search', 'read-times', 'push', 'search', 'photo', 'audio',
+    'admin-users', 'admin-conversations', 'admin-messages', 'admin-photo', 'admin-audio'];
+  const postRoutes = ['register', 'login', 'rename', 'display-name', 'logout', 'request', 'respond',
+    'cancel', 'remove', 'block', 'unblock', 'messages', 'receipt', 'push', 'typing', 'mute', 'photo', 'audio', 'admin-login', 'admin-logout', 'delete-message'];
   if (![...getRoutes, ...postRoutes].includes(path)) return error('not_found', 404);
   if (!(method === 'GET' && getRoutes.includes(path) || method === 'POST' && postRoutes.includes(path))) {
     return error('method', 405);
   }
   if (method === 'POST' && request.headers.get('Origin') !== url.origin) return error('origin', 403);
-  if (method === 'POST' && path !== 'photo' && !/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
+  if (method === 'POST' && !['photo','audio'].includes(path) && !/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
     return error('invalid', 415);
   }
   let body = {};
-  if (method === 'POST' && path !== 'photo') {
+  if (method === 'POST' && !['photo','audio'].includes(path)) {
     try { body = await bodyOf(request); } catch { return error('invalid', 400); }
   }
   const onMessage = message => {
@@ -339,16 +362,17 @@ async function route(request, env, ctx, url) {
       .catch(exception => console.error('Push delivery failed', exception.name)));
   };
   const photoContext = { q, db, env, request, url, peerAccess, json, error, onMessage };
-  if (path === 'admin-photo') {
+  if (path === 'admin-photo' || path === 'admin-audio') {
     if (!env.ADMIN_PASSWORD || !await isAdmin(q, hash, request, env.ADMIN_PASSWORD)) return error('admin_auth', 401);
-    return photoRoute({ ...photoContext, admin:true });
+    return photoRoute({ ...photoContext, admin:true, audio:path === 'admin-audio' });
   }
   if (path.startsWith('admin-')) return adminRoute({ q, hash, equalHash, limited, json, error, request, env, path, body, url });
   if (path === 'login' || path === 'register') return authenticate(q,db,path,body,request,ctx);
   const token = userToken(request);
   if (!token) return error('auth', 401);
-  const me = await q(`SELECT u.user_id AS id,u.username,d.id AS device,d.last_seen
+  const me = await q(`SELECT u.user_id AS id,u.username,d.id AS device,d.last_seen,profile.display_name AS displayName
     FROM devices d JOIN account_names u ON u.user_id=d.user_id
+    LEFT JOIN account_display_names profile ON profile.user_id=u.user_id
     WHERE d.token_hash=? AND d.revoked_at IS NULL AND d.created_at>datetime('now','-30 days')`, await hash(token)).first();
   if (!me) return error('auth', 401);
   if (path === 'logout') {
@@ -360,9 +384,9 @@ async function route(request, env, ctx, url) {
       (!me.last_seen || Date.now() - Date.parse(me.last_seen.replace(' ','T') + 'Z') > 30000)) {
     await q('UPDATE devices SET last_seen=CURRENT_TIMESTAMP WHERE id=?', me.device).run();
   }
-  if (path === 'me') return json({ id:me.id, username:me.username });
+  if (path === 'me') return json({ id:me.id, username:me.username, displayName:me.displayName });
   if (path === 'connections') return connections(q, db, me.id);
-  if (path === 'messages') return messages(q, url, method, body, me.id, onMessage);
+  if (path === 'messages') return messages(q, db, url, method, body, me.id, onMessage);
   if (path === 'message-search') {
     if (await limited(q, 'message-search:' + me.id, 60, 30)) return error('rate',429);
     return searchMessages(q,url,me.id);
@@ -413,7 +437,7 @@ async function route(request, env, ctx, url) {
       conversation, me.id, Number(read), conversation, me.id, conversation, cursor, me.id).first();
     return saved ? json({ ok:true }) : error('not_found', 404);
   }
-  if (path === 'photo') return photoRoute({ ...photoContext, me:me.id });
+  if (path === 'photo' || path === 'audio') return photoRoute({ ...photoContext, me:me.id, audio:path === 'audio' });
   if (path === 'search') {
     if (await limited(q,'user-search:' + me.id,60,30)) return error('rate',429);
     const term = username(url.searchParams.get('q'));
@@ -438,6 +462,13 @@ async function route(request, env, ctx, url) {
           ON CONFLICT(conversation_id,user_id) DO UPDATE SET typing_until=excluded.typing_until RETURNING typing_until`,
         conversation, me.id, Number(body.active), conversation, me.id).first();
     return saved ? json({ ok:true }) : error('not_found', 404);
+  }
+  if (path === 'display-name') {
+    const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : null;
+    if (displayName === null || displayName.length>80 || /[\u0000-\u001f\u007f]/.test(displayName)) return error('invalid',400);
+    await q(`INSERT INTO account_display_names(user_id,display_name) VALUES (?,?)
+      ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name`,me.id,displayName).run();
+    return json({displayName});
   }
   if (path === 'rename') {
     const name = username(body.username);

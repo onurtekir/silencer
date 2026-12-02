@@ -9,7 +9,7 @@ Calc Pro, kurulabilir bir bilimsel hesap makinesi ve bire bir mesajlaşma uygula
 - Mesaja basılı tutmak, sağ tıklamak veya odaktayken Enter’a basmak silme seçeneklerini açar. **Benden sil** mesajı yalnızca kendi hesabınızda gizler. Kendi gönderdiğiniz bir mesajı **Herkesten sil** ile iki taraftan silebilirsiniz.
 - `0+1=` tarihli, başlıklı notlar oluşturabileceğiniz günlüğü açar. Notlar bu tarayıcı profilinde veya PWA kurulumunda saklanır. Notları düzenleyebilir ve silebilirsiniz.
 - Mesaj araması tüm metin geçmişini tarar. Sohbetler yeni mesaj geldiğinde son mesaja kayar. Tek tik gönderildi, çift tik ulaştı, renkli çift tik okundu anlamına gelir. Okunma zamanı varsa cihazın saat diliminde 24 saat biçiminde gösterilir.
-- Galeri ve kamera fotoğrafları D1’de AES-256-GCM ile şifreli saklanır. iOS’ta kaydetme ekranındaki görsele basılı tutarak Fotoğraflar’a ekleyebilirsiniz. Diğer tarayıcılarda kaydetme JPEG indirmesini başlatır.
+- Sohbette ataç düğmesinden kamera, galeri, konum veya sesli mesaj seçilebilir. Ses kaydı en fazla 45 saniyedir ve gönderilmeden önce dinlenebilir. Fotoğraf ve ses dosyaları D1’de AES-256-GCM ile şifrelenir. Sohbet geçmişi sunucudan alınır. iOS’ta kaydetme ekranındaki görsele basılı tutarak Fotoğraflar’a ekleyebilirsiniz. Diğer tarayıcılarda kaydetme JPEG indirmesini başlatır.
 - iOS ve iPadOS 16.4 veya üstünde bildirimleri kullanmak için uygulamayı Ana Ekran’a ekleyip oradan açın. **Test bildirimi** arka plana geçmek için altı saniye verir. Bildirimde yalnızca Calc Pro başlığı yer alır. Sağlayıcı geçici hata verirse zamanlanmış Worker tekrar dener.
 
 ## Yönetim
@@ -43,6 +43,10 @@ npx wrangler d1 execute DB --remote --file migrations/v030-account-names.sql
 ```
 
 `main` gönderimiyle Cloudflare dağıtımı tamamlandığında `/api/health` yanıtında `version: "0.3.0"` değerini ve mevcut bir hesabın girişini doğrulayın. Eski sürümden yeni hesap oluşturma ihtimaline karşı doğrulamadan önce ad migrasyonunu bir kez daha uygulayabilirsiniz. Sonrasında eski grup kayıtlarının kaldırılması için `migrations/v030-drop-groups.sql` dosyasını uygulayın. Temiz bir veritabanında `schema.sql` yeterlidir.
+
+## Ekli mesajlar için şema
+
+Bu güncellemeyi dağıtmadan önce mevcut üretim D1 veritabanına güncel `schema.sql` dosyasını uygulayın.
 
 ## Alan adı
 

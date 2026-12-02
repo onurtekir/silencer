@@ -14,15 +14,16 @@ const conversationURL = (conversation, query = '') => 'messages?conversation=' +
 
 function client() {
   const cookies = new Map();
-  return async (path, data, expected = 200, customOrigin = origin) => {
+  return async (path, data, expected = 200, customOrigin = origin, extraHeaders = {}) => {
     const response = await fetch(new URL('/api/' + path, base), {
       headers: {
         ...(cookies.size && { Cookie:[...cookies.values()].join('; ') }),
-        ...(data !== undefined && { Origin:customOrigin, 'Content-Type':Buffer.isBuffer(data) ? 'image/jpeg' : 'application/json' })
+        ...(data !== undefined && { Origin:customOrigin, 'Content-Type':Buffer.isBuffer(data) ? 'image/jpeg' : 'application/json' }),
+        ...extraHeaders
       },
       ...(data !== undefined && { method:'POST', body:Buffer.isBuffer(data) ? data : JSON.stringify(data) })
     });
-    const body = response.headers.get('Content-Type') === 'image/jpeg'
+    const body = /^(image|audio)\//.test(response.headers.get('Content-Type') || '')
       ? Buffer.from(await response.arrayBuffer()) : await response.json();
     assert.equal(response.status, expected, path + ' ' + JSON.stringify(body));
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
@@ -217,4 +218,34 @@ test('bounded login attempts', async () => {
   const username = name();
   for (let i = 0; i < 12; i++) await attacker('login', { username, password }, 401);
   await attacker('login', { username, password }, 429);
+});
+
+
+test('display name, location and encrypted voice attachment permissions', async () => {
+  const alice=client(), bob=client();
+  const username=name(), other=name();
+  await alice('register',{username,password});
+  await bob('register',{username:other,password});
+  assert.equal((await alice('display-name',{displayName:'Ada Test'})).displayName,'Ada Test');
+  assert.equal((await alice('me')).displayName,'Ada Test');
+  await alice('request',{username:other});
+  await bob('respond',{id:(await bob('connections')).requests[0].id,accept:true});
+  const conversation=(await alice('connections')).connections[0].conversation;
+  await alice('messages',{id:crypto.randomUUID(),conversation,location:{latitude:111,longitude:20}},400);
+  const point={id:crypto.randomUUID(),conversation,location:{latitude:41.0123,longitude:28.9769}};
+  await alice('messages',point,201);
+  await alice('messages',point);
+  const id=crypto.randomUUID();
+  const audio='audio?id='+id;
+  const payload=Buffer.from([26,69,223,163,10,20,30,40]);
+  await alice(audio+'&conversation='+encodeURIComponent(conversation),payload,201,origin,{'Content-Type':'audio/webm'});
+  assert.deepEqual(await bob(audio),payload);
+  assert.deepEqual(await bob(audio,undefined,206,origin,{Range:'bytes=0-1'}),payload.subarray(0,2));
+  await client()(audio,undefined,401);
+  const messages=(await bob(conversationURL(conversation))).messages;
+  assert.equal(messages[0].latitude,point.location.latitude);
+  assert.equal(messages[0].longitude,point.location.longitude);
+  assert.equal(messages[1].audio,1);
+  await alice('delete-message',{conversation,id,mode:'everyone'});
+  await bob(audio,undefined,404);
 });

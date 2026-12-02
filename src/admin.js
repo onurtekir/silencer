@@ -1,3 +1,4 @@
+import { messageExtras } from './photos.js';
 export const validConversation = value => typeof value === 'string' && /^[a-zA-Z0-9_:-]{3,201}$/.test(value);
 export const adminCookie = (token, expires) =>
   `__Host-calc_admin=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${expires}`;
@@ -65,7 +66,7 @@ export async function adminRoute({ q, hash, equalHash, limited, json, error, req
   if (!await q('SELECT 1 FROM conversations WHERE id=?', conversation).first()) return error('not_found', 404);
   await q('INSERT INTO admin_reads(id,conversation_id) VALUES (?,?)', crypto.randomUUID(), conversation).run();
   const { results } = await q(`SELECT m.rowid AS cursor,m.id,m.ciphertext AS text,m.created_at AS created,
-     p.username, EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo
+     p.username, EXISTS(SELECT 1 FROM message_photos WHERE message_id=m.id) AS photo, ${messageExtras}
      FROM messages m JOIN account_names p ON p.user_id=m.sender_id
      WHERE m.conversation_id=? AND m.rowid<?
        AND NOT EXISTS(SELECT 1 FROM deleted_messages d WHERE d.message_id=m.id) ORDER BY m.rowid DESC LIMIT 51`, conversation, Number(before)).all();

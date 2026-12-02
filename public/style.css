@@ -134,3 +134,26 @@ summary { cursor:pointer; }
 .diary-entry span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .diary-form :is(input,textarea) { display:block; margin-top:5px; background:#332c22; }
 .diary-form textarea { width:100%; border:0; border-radius:12px; padding:12px; color:inherit; resize:vertical; font:inherit; }
+
+#app > .screen-top { position:sticky; top:max(8px,env(safe-area-inset-top)); flex:none; z-index:4; background:inherit; }
+#app[data-screen="chat"] .screen-top { position:relative; }
+.screen-top > header { display:flex; align-items:center; justify-content:flex-start; gap:8px; }
+#app .screen-top > header > strong { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.screen-top header > .toolbar { flex:none; flex-wrap:nowrap; }
+.screen-top header > button:last-child { flex:none; }
+#app:is([data-screen="history"],[data-screen="auth"],[data-screen="admin-login"]) { background:#11151c; }
+#app .icon-button { display:grid; place-items:center; width:44px; min-width:44px; height:44px; padding:0; flex:none; }
+.row-meta small { font-variant-numeric:tabular-nums; text-align:right; }
+#messages .bubble { white-space:normal; }
+.message-text { white-space:pre-wrap; }
+.message-audio, .voice-dialog audio { max-width:100%; width:230px; }
+.message-location { color:#a9eef0; }
+.compose { display:flex; align-items:flex-end; gap:6px; flex:none; }
+.compose #send { flex:1; min-width:0; order:2; }
+.attachments { position:relative; flex:none; order:1; }
+#attachment-menu { position:absolute; bottom:calc(100% + 10px); left:0; display:grid; width:min(240px,80vw);
+  padding:7px; gap:6px; z-index:5; background:#1c2938; border:1px solid #39516b; border-radius:12px; box-shadow:0 8px 25px #0008; }
+#attachment-menu[hidden], .voice-dialog [hidden] { display:none; }
+.attachment-picker { position:relative; margin:0; padding:12px; min-height:44px; background:#252d39; border-radius:10px; }
+.attachment-picker input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.attachment-picker:focus-within { outline:2px solid #39ef9e; }

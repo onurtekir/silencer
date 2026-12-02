@@ -162,3 +162,23 @@ BEGIN
  DELETE FROM message_photos WHERE message_id=NEW.message_id;
  DELETE FROM push_outbox WHERE message_id=NEW.message_id AND state='pending';
 END;
+
+CREATE TABLE IF NOT EXISTS account_display_names (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ display_name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS message_locations (
+ message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ latitude REAL NOT NULL CHECK(latitude BETWEEN -90 AND 90),
+ longitude REAL NOT NULL CHECK(longitude BETWEEN -180 AND 180)
+);
+CREATE TABLE IF NOT EXISTS message_audio (
+ message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ iv BLOB NOT NULL, encrypted BLOB NOT NULL, mime TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS erase_message_attachments
+AFTER INSERT ON deleted_messages
+BEGIN
+ DELETE FROM message_audio WHERE message_id=NEW.message_id;
+ DELETE FROM message_locations WHERE message_id=NEW.message_id;
+END;

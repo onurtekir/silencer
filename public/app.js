@@ -1,5 +1,5 @@
 import { mountDiary } from './diary.js';
-import { sendPhoto, savePhoto } from './photos.js';
+import { sendPhoto, savePhoto, openVoiceRecorder } from './photos.js';
 import { adminView } from './admin.js';
 import { calculate } from './calculator.js';
 import { translations } from './i18n.js';
@@ -22,7 +22,7 @@ let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
 const adminCode = '2208666132';
 let adminUser, adminThread, adminData = { rows:[] }, chatState = {};
-let messageResizeObserver;
+let messageResizeObserver, closeVoice;
 let readRanges = [], readRangeKey = '';
 let acknowledged = { delivered:0, read:0 }, receiving = false;
 let lastTyping = 0, pickingPhoto = false;
@@ -31,6 +31,17 @@ let busy = false, pendingSend = null, registration;
 const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
 const action = (name, label, id = '') =>
   `<button type="button" data-action="${name}" data-id="${esc(id)}">${t(label)}</button>`;
+const glyphs = {
+  search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.6 2.3 2 .9 2.1-1.1 2 2-1.1 2.1.9 2L23 12l-2.5.8-.9 2 1.1 2.1-2 2-2.1-1.1-2 .9L14 21h-4l-.6-2.3-2-.9-2.1 1.1-2-2 1.1-2.1-.9-2L1 12l2.5-.8.9-2-1.1-2.1 2-2 2.1 1.1 2-.9L10 3Z"/>',
+  calc:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M8 7h8M8 12h2m4 0h2m-8 5h2m4 0h2"/>',
+  attach:'<path d="m21 11-8.6 8.6a5 5 0 0 1-7-7l9.1-9.1a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.8L16 6.4"/>',
+  send:'<path d="m3 3 19 9-19 9 4-9-4-9Zm4 9h15"/>'
+};
+const icon = name => `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[name]}</svg>`;
+const iconButton = (name,label,attrs = '') =>
+  `<button class="icon-button" aria-label="${t(label)}" title="${t(label)}" ${attrs}>${icon(name)}</button>`;
 const timeOf = (time, withDate = false, withSeconds = false) => time ? new Intl.DateTimeFormat(preferences.lang, {
   ...(withDate ? { year:'numeric',month:'2-digit',day:'2-digit' } : {}),
   hour:'2-digit', minute:'2-digit', ...(withSeconds ? { second:'2-digit' } : {}), hourCycle:'h23'
@@ -38,8 +49,8 @@ const timeOf = (time, withDate = false, withSeconds = false) => time ? new Intl.
 const avatar = name => `<span class="avatar" aria-hidden="true">${esc(name.slice(0,2).toUpperCase())}</span>`;
 const chatButton = (peer, directory = false) => `<button type="button" class="chat-row" aria-label="${esc(peer.username)}" data-action="chat" data-id="${esc(peer.id)}">
   ${avatar(peer.username)}<span class="row-copy"><strong>${esc(peer.username)}</strong>
-  ${directory ? '' : `<small>${esc(peer.photo ? t('photo') : peer.preview || '')}</small>`}</span>
-  ${directory ? '' : `<span class="row-meta"><small>${esc(timeOf(peer.latestAt))}</small>${peer.unread ? '<i></i>' : ''}</span>`}</button>`;
+  ${directory ? '' : `<small>${esc(peer.photo ? t('photo') : peer.audio ? t('voice') : peer.latitude != null ? t('location') : peer.preview || '')}</small>`}</span>
+  ${directory ? '' : `<span class="row-meta"><small>${esc(timeOf(peer.latestAt,true))}</small>${peer.unread ? '<i></i>' : ''}</span>`}</button>`;
 const header = (title, back, extra = '') =>
   `<header><button type="button" data-go="${back}" aria-label="${t('back')}">‹</button><strong>${esc(title)}</strong>${extra}</header>`;
 const field = (key, name, attrs = '') =>
@@ -140,9 +151,21 @@ function drawContacts() {
     `<div class="contact"><strong>${esc(peer.username)}</strong>${action('unblock','unblock',peer.id)}</div>`) : '';
 }
 
-const photoMarkup = (message, admin = false) => `<img class="chat-photo" loading="lazy" alt="${esc(t('photo'))}"
+const photoMarkup = (message, admin = false, preview = false) => `<img class="chat-photo" loading="lazy" alt="${esc(t('photo'))}"
   src="/api/${admin ? 'admin-photo' : 'photo'}?id=${encodeURIComponent(message.id)}">
-  ${admin ? '' : action('save-photo','save_photo',message.id)}`;
+  ${admin || preview ? '' : action('save-photo','save_photo',message.id)}`;
+
+function messageMarkup(message, admin = false, preview = false) {
+  if (message.photo) return photoMarkup(message,admin,preview);
+  if (message.audio) return `<audio class="message-audio" controls preload="none" aria-label="${t('voice')}"
+    src="/api/${admin ? 'admin-audio' : 'audio'}?id=${encodeURIComponent(message.id)}"></audio>`;
+  if (message.latitude != null && message.longitude != null) {
+    const lat = Number(message.latitude).toFixed(6), lon = Number(message.longitude).toFixed(6);
+    return `<a class="message-location" href="https://www.openstreetmap.org/?mlat=${lat}&amp;mlon=${lon}#map=16/${lat}/${lon}"
+      target="_blank" rel="noopener noreferrer">${t('location')} · ${lat}, ${lon}</a>`;
+  }
+  return `<span class="message-text">${esc(message.text)}</span>`;
+}
 
 function drawChatState() {
   const output = document.querySelector('#chat-state');
@@ -224,7 +247,7 @@ function drawMessages({ prepend = false } = {}) {
   const oldHeight = panel.scrollHeight;
   const oldTop = panel.scrollTop;
   panel.querySelector('#message-list').innerHTML = items.map(message =>
-    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}" data-message-id="${esc(message.id)}" tabindex="0" aria-haspopup="dialog">${message.photo ? photoMarkup(message) : `<span class="message-text">${esc(message.text)}</span>`}
+    `<div class="bubble ${message.sender === account.id ? 'mine' : ''}" data-message-id="${esc(message.id)}" tabindex="0" aria-haspopup="dialog">${messageMarkup(message)}
       <span class="bubble-meta">${esc(timeOf(message.created))}
       ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span><span class="read-detail" hidden></span>` : ''}</span></div>`).join('');
   updateReceipts();
@@ -369,8 +392,7 @@ function openMessageSearch() {
       output.innerHTML = `<button type="button" data-search-command="results">${t('search_results')}</button>` +
         messages.map(message => `<div class="search-context ${String(message.cursor) === cursor ? 'search-hit' : ''}">
           <small>${meta(message)}</small>
-          ${message.photo ? `<img class="chat-photo" src="/api/photo?id=${encodeURIComponent(message.id)}" alt="${t('photo')}">`
-            : `<span>${esc(message.text)}</span>`}</div>`).join('');
+          ${messageMarkup(message,false,true)}</div>`).join('');
       output.querySelector('.search-hit')?.scrollIntoView({ block:'center' });
     });
   });
@@ -380,6 +402,7 @@ function openMessageSearch() {
 }
 
 function render() {
+  closeVoice?.(); closeVoice = null;
   messageResizeObserver?.disconnect();
   document.documentElement.lang = preferences.lang;
   app.dataset.screen = screen;
@@ -402,19 +425,18 @@ function render() {
     app.innerHTML = header(t('inbox'),'calc') + `<p>${t('loading')}</p>` + status();
   } else if (screen.startsWith('admin')) {
     app.innerHTML = adminView({ screen, user:adminUser, thread:adminThread, data:adminData,
-      t, esc, action, header, field, photo:photoMarkup, timeOf, numberOf: value => new Intl.NumberFormat(preferences.lang).format(value) }) + status();
+      t, esc, action, header, field, photo:messageMarkup, timeOf, numberOf: value => new Intl.NumberFormat(preferences.lang).format(value) }) + status();
   } else if (screen === 'auth') {
     const change = authMode === 'login' ? 'register' : 'login';
-    app.innerHTML = header(t(authMode),'calc') + `<form id="auth" class="settings">
+    app.innerHTML = header(t(authMode),'calc',iconButton('settings','settings','type="button" data-go="settings"')) + `<form id="auth" class="settings">
       ${field('username','username',`pattern="${namePattern}" minlength="3" maxlength="32" autocomplete="username" autocapitalize="none"`)}
       ${field('password','password',`type="password" maxlength="128" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}"`)}
-      <button>${t(authMode)}</button>${authMode === 'register' ? `<small>${t('review_notice')}</small>` : ''}</form>${action(change,change)}${goButton('settings','settings')}${status()}`;
+      <button>${t(authMode)}</button>${authMode === 'register' ? `<small>${t('review_notice')}</small>` : ''}</form>${action(change,change)}${status()}`;
   } else if (screen === 'inbox' || screen === 'directory' || screen === 'requests') {
-    const tool = `<button class="directory-search" type="button" data-action="show-directory-search"
-      aria-label="${t('contact_search')}">&#x1F50D;</button>`;
+    const tool = iconButton('search','contact_search','type="button" data-action="show-directory-search"');
     const inbox = screen === 'inbox';
     app.innerHTML = header(t(inbox ? 'inbox' : screen === 'directory' ? 'directory' : 'requests'),inbox ? 'calc' : 'inbox',
-      `<div class="toolbar">${screen === 'directory' ? tool : ''}${goButton('settings','settings')}</div>`) +
+      `<div class="toolbar">${screen === 'directory' ? tool : ''}${iconButton('settings','settings','type="button" data-go="settings"')}</div>`) +
       `<nav class="contact-tabs">${goButton('inbox','inbox')}${goButton('directory','directory')}${goButton('requests','requests')}</nav>` +
       (screen === 'directory' ? `<form id="directory-search" class="toolbar" hidden>
         ${field('contact_search','username','maxlength="32" autocapitalize="none"')}
@@ -422,31 +444,51 @@ function render() {
       '<section id="contacts"></section>' + status();
     drawContacts();
   } else if (screen === 'chat') {
-    app.innerHTML = header(selected.username,'inbox',`<div class="toolbar">${action('message-search','message_search')}${goButton('calc','exit')}</div>`) + `
+    app.innerHTML = header(selected.username,'inbox',`<div class="toolbar">
+      ${iconButton('search','message_search','type="button" data-action="message-search"')}
+      ${iconButton('settings','settings','type="button" data-go="settings"')}
+      ${iconButton('calc','exit','type="button" data-go="calc"')}</div>`) + `
       <small id="chat-state" aria-live="polite"></small>
       <details class="chat-options"><summary>${t('options')}</summary><form id="mute" class="compact"><label for="mute-mode">${t('mute')}</label><select id="mute-mode" name="mode">
         ${['off','public','private'].map(mode => `<option value="${mode}">${t('mute_' + mode)}</option>`).join('')}
       </select><button>${t('save')}</button></form></details>` + action('older','older') +
-      `<div id="messages" role="log" aria-live="polite"><div id="message-list"></div></div><form id="send">
+      `<div id="messages" role="log" aria-live="polite"><div id="message-list"></div></div><div class="compose"><form id="send">
         <input name="text" aria-label="${t('write')}" placeholder="${t('write')}" autocomplete="off" maxlength="4000" required>
-        <button>${t('send')}</button></form><div class="photo-options"><label>${t('gallery')}<input type="file" accept="image/*" data-photo></label>
-        <label>${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label></div>${status()}`;
+        ${iconButton('send','send','type="submit"')}</form>
+      <div class="attachments">${iconButton('attach','attachments','type="button" data-action="attachments" aria-expanded="false" aria-controls="attachment-menu"')}
+      <div id="attachment-menu" hidden><label class="attachment-picker">${t('gallery')}<input type="file" accept="image/*" data-photo></label>
+        <label class="attachment-picker">${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label>
+        ${action('share-location','location_send')}${action('record-voice','voice')}</div></div></div>${status()}`;
     drawMessages();
     drawChatState();
     watchMessageLayout();
   } else if (screen === 'settings') {
-    app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + (account ? `<div class="profile-card">${avatar(account.username)}<span><strong>${esc(account.username)}</strong>
-      </span></div>` : '') +
-      `<details class="settings-card"><summary>${t('preferences')}</summary><form id="codes" class="settings">
+    app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + (account ? `<div class="profile-card">${avatar(account.username)}<span><strong>${esc(account.displayName || account.username)}</strong>
+      <small>${esc(account.username)}</small></span></div>` : '') +
+      `<details class="settings-card" open><summary>${t('preferences')}</summary><form id="codes" class="settings">
       ${field('entry','entry',`maxlength="49" value="${esc(preferences.entry)}="`)}
       ${field('decoy','decoy',`maxlength="49" value="${esc(preferences.decoy)}="`)}
       <label for="language-select">${t('language')}</label><select id="language-select" name="lang"><option value="tr">Türkçe</option><option value="en">English</option></select>
-      <button>${t('save')}</button></form></details>${account ? `<details class="settings-card"><summary>${t('username')}</summary><form id="rename" class="settings">
+      <button>${t('save')}</button></form></details>${account ? `<details class="settings-card" open><summary>${t('profile')}</summary><form id="display-name" class="settings">
+        <label>${t('display_name')}<input name="displayName" maxlength="80" autocomplete="name" value="${esc(account.displayName || '')}"></label>
+        <button>${t('save')}</button></form><form id="rename" class="settings">
         ${field('username','username',`pattern="${namePattern}" maxlength="32" value="${esc(account.username)}"`)}
         <button>${t('save')}</button></form></details><details class="settings-card"><summary>${t('notifications')}</summary><div id="push"></div></details>
         ${action('logout','logout')}` : ''}${status()}`;
     document.querySelector('select').value = preferences.lang;
     drawPush();
+  }
+  const heading = app.querySelector(':scope > header');
+  if (heading) {
+    const bar = document.createElement('div');
+    bar.className = 'screen-top';
+    heading.before(bar);
+    bar.append(heading);
+    const tabs = app.querySelector(':scope > .contact-tabs');
+    if (tabs) bar.append(tabs);
+    if (screen === 'chat') {
+      for (const selector of ['#chat-state','.chat-options','[data-action="older"]']) bar.append(app.querySelector(selector));
+    }
   }
 }
 
@@ -641,6 +683,12 @@ app.addEventListener('click', event => {
   if (button.dataset.key) { press(button.dataset.key); return; }
   if (button.dataset.go) { navigate(button.dataset.go); return; }
   const { action: command, id } = button.dataset;
+  if (command === 'attachments') {
+    const menu = app.querySelector('#attachment-menu');
+    menu.hidden = !menu.hidden;
+    button.setAttribute('aria-expanded',String(!menu.hidden));
+    return;
+  }
   if (command === 'message-search') { openMessageSearch(); return; }
   if (!command) return;
   if (command === 'reload') { location.reload(); return; }
@@ -688,6 +736,23 @@ app.addEventListener('click', event => {
       items = items.filter(message => message.id !== id);
       drawMessages({ prepend:true });
       await refresh(stamp);
+    } else if (command === 'share-location') {
+      if (!navigator.geolocation) throw new Error('location_unavailable');
+      const position = await new Promise((resolve,reject) => navigator.geolocation.getCurrentPosition(resolve,
+        failure => reject(new Error(failure.code === 1 ? 'location_permission' : 'location_unavailable')),
+        {timeout:12000,maximumAge:0}));
+      if (stamp !== view) return;
+      const {latitude,longitude} = position.coords;
+      await api('messages',{ id:crypto.randomUUID(),conversation:selected.conversation,location:{latitude,longitude} });
+      if (stamp === view) {
+        if (!app.querySelector('#attachment-menu').hidden) app.querySelector('[data-action="attachments"]').click();
+        await refresh(stamp);
+      }
+    } else if (command === 'record-voice') {
+      if (!app.querySelector('#attachment-menu').hidden) app.querySelector('[data-action="attachments"]').click();
+      closeVoice = openVoiceRecorder(app,{t,esc,conversation:selected.conversation,onSent:() => {
+        if (stamp === view) refresh(stamp).catch(() => schedule());
+      }});
     } else if (command === 'save-photo') {
       await savePhoto(id, t('photo_ios'), t('close'));
     } else if (command === 'logout') {
@@ -766,10 +831,18 @@ app.addEventListener('submit', event => {
       if (stamp !== view) return;
       app.querySelector('#search-results').innerHTML = rows(value.users, user =>
         `<div class="contact"><strong>${esc(user.username)}</strong>${action('invite-user','invite',user.username)}</div>`, 'search_none');
+    } else if (form.id === 'display-name') {
+      const user = await api('display-name',fields);
+      if (stamp !== view) return;
+      account.displayName = user.displayName;
+      app.querySelector('.profile-card strong').textContent = account.displayName || account.username;
+      note('saved');
     } else if (form.id === 'rename') {
       const user = await api('rename', fields);
       if (stamp !== view) return;
       account.username = user.username;
+      app.querySelector('.profile-card small').textContent = account.username;
+      app.querySelector('.profile-card strong').textContent = account.displayName || account.username;
       note('saved');
     } else if (form.id === 'send') {
       const text = fields.text.trim();
@@ -799,11 +872,17 @@ app.addEventListener('input', event => {
   api('typing', { conversation:selected.conversation, active }).catch(() => {});
 });
 
-app.addEventListener('click', event => { if (event.target.matches('[data-photo]')) pickingPhoto = true; });
+app.addEventListener('click', event => { if (event.target.matches('[data-photo]')) pickingPhoto = true;
+  else if (!event.target.closest('.attachments')) {
+    const menu = app.querySelector('#attachment-menu');
+    if (menu && !menu.hidden) { menu.hidden=true; app.querySelector('[data-action="attachments"]').setAttribute('aria-expanded','false'); }
+  } });
 app.addEventListener('cancel', event => { if (event.target.matches('[data-photo]')) pickingPhoto = false; }, true);
 app.addEventListener('change', event => {
   if (!event.target.matches('[data-photo]')) return;
   pickingPhoto = false;
+  const menu = app.querySelector('#attachment-menu');
+  if (menu && !menu.hidden) app.querySelector('[data-action="attachments"]').click();
   const file = event.target.files[0];
   event.target.value = '';
   if (!file || screen !== 'chat') return;
@@ -830,7 +909,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) navigate('ca
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(pollingTimer);
-    if (!busy && !pickingPhoto && screen !== 'calc' && screen !== 'history' && screen !== 'diary') navigate('calc');
+    if (!busy && !pickingPhoto && !app.querySelector('.voice-dialog[open]') && screen !== 'calc' && screen !== 'history' && screen !== 'diary') navigate('calc');
   } else {
     registration?.then(worker => worker?.update()).catch(() => {});
     schedule();

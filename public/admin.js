@@ -19,5 +19,5 @@ export function adminView({ screen, user, thread, data, t, esc, action, header, 
       <small>${esc(numberOf(row.unread))}/${esc(numberOf(row.total))} · ${esc(timeOf(row.latestAt,true,true))}</small></div>
       ${action('admin-thread','admin_view_chat',row.id)}</article>`).join('') : `<p>${t('empty')}</p>`) + more + '</section>';
   return header(user.username + ' – ' + thread.target,'admin-user') + more + data.rows.map(row => `<div class="bubble">
-    <small>${esc(row.username)} · ${esc(timeOf(row.created,true,true))}</small><br>${row.photo ? photo(row,true) : esc(row.text)}</div>`).join('');
+    <small>${esc(row.username)} · ${esc(timeOf(row.created,true,true))}</small><br>${photo(row,true)}</div>`).join('');
 }

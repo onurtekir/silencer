@@ -1,4 +1,8 @@
 const tr = {
+  attachments:'Ekler', location:'Konum', location_send:'Konum gönder', voice:'Sesli mesaj', profile:'Profil', display_name:'Ad Soyad',
+  audio_stop:'Kaydı durdur', audio_recording:'Kayıt sürüyor (en fazla 45 saniye).', audio_ready:'Kaydı dinleyip gönderebilirsin.',
+  audio_format:'Kayıt boş ya da çok büyük.', audio_unavailable:'Bu cihazda ses kaydı kullanılamıyor.',
+  audio_permission:'Mikrofon izni verilmedi.', location_permission:'Konum izni verilmedi.', location_unavailable:'Konum alınamadı.',
   directory:'Rehber', contact_search:'Kullanıcı adıyla ara', admin_users:'Kullanıcılar', admin_counts:'Okunmamış / toplam mesaj · son mesaj',
   delete_message:'Mesajı sil', delete_self:'Benden sil', delete_everyone:'Herkesten sil', cancel_dialog:'Vazgeç',
   diary:'Günlük', diary_new:'Yeni not', diary_empty:'Henüz not yok.', diary_date:'Tarih', diary_title:'Başlık',
@@ -47,6 +51,10 @@ const tr = {
 };
 
 const en = {
+  attachments:'Attachments', location:'Location', location_send:'Share location', voice:'Voice message', profile:'Profile', display_name:'Full name',
+  audio_stop:'Stop recording', audio_recording:'Recording (up to 45 seconds).', audio_ready:'Preview the recording or send it.',
+  audio_format:'The recording is empty or too large.', audio_unavailable:'Audio recording is unavailable on this device.',
+  audio_permission:'Microphone permission was denied.', location_permission:'Location permission was denied.', location_unavailable:'Could not get your location.',
   directory:'Contacts', contact_search:'Search by username', admin_users:'Users', admin_counts:'Unread / total messages · last message',
   delete_message:'Delete message', delete_self:'Delete for me', delete_everyone:'Delete for everyone', cancel_dialog:'Cancel',
   diary:'Journal', diary_new:'New entry', diary_empty:'No entries yet.', diary_date:'Date', diary_title:'Title',
