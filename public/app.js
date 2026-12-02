@@ -22,7 +22,7 @@ let expression = '', result = '0', history = [], memory = 0, degrees = true;
 let items = [], hasOlder = false, push = null, update = false, polling = false, pollingTimer;
 const adminCode = '2208666132';
 let adminUser, adminThread, adminData = { rows:[] }, chatState = {};
-let messageResizeObserver, closeVoice;
+let messageResizeObserver, closeVoice, olderRequest;
 let readRanges = [], readRangeKey = '';
 let acknowledged = { delivered:0, read:0 }, receiving = false;
 let lastTyping = 0, pickingPhoto = false;
@@ -241,20 +241,25 @@ async function acknowledge() {
   finally { receiving = false; }
 }
 
-function drawMessages({ prepend = false } = {}) {
+function drawMessages({ added = items, removed = [], keepPosition = false, prepend = false } = {}) {
   const panel = document.querySelector('#messages');
   if (!panel) return;
   const oldHeight = panel.scrollHeight;
   const oldTop = panel.scrollTop;
-  panel.querySelector('#message-list').innerHTML = items.map(message =>
+  const list = panel.querySelector('#message-list');
+  const deletions = new Set(removed);
+  if (deletions.size) {
+    for (const id of deletions) list.querySelector(`[data-message-id="${CSS.escape(id)}"]`)?.remove();
+  }
+  list.insertAdjacentHTML(prepend ? 'afterbegin' : 'beforeend',added.map(message =>
     `<div class="bubble ${message.sender === account.id ? 'mine' : ''}" data-message-id="${esc(message.id)}" tabindex="0" aria-haspopup="dialog">${messageMarkup(message)}
       <span class="bubble-meta">${esc(timeOf(message.created))}
-      ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span><span class="read-detail" hidden></span>` : ''}</span></div>`).join('');
+      ${message.sender === account.id ? `<span data-receipt="${message.cursor}" role="img"></span><span class="read-detail" hidden></span>` : ''}</span></div>`).join(''));
   updateReceipts();
   const earlier = document.querySelector('[data-action="older"]');
   earlier.hidden = !hasOlder;
-  panel.scrollTop = prepend ? oldTop + panel.scrollHeight - oldHeight : panel.scrollHeight;
-  panel.dataset.followLatest = String(!prepend || atMessageEnd(panel));
+  panel.scrollTop = prepend ? oldTop + panel.scrollHeight - oldHeight : keepPosition ? oldTop : panel.scrollHeight;
+  panel.dataset.followLatest = String(atMessageEnd(panel));
 }
 
 function atMessageEnd(panel) {
@@ -308,10 +313,36 @@ function watchMessagePress(panel) {
   });
 }
 
+async function loadOlder(stamp = view) {
+  const oldest = items[0]?.cursor;
+  if (screen !== 'chat' || !hasOlder || !oldest || stamp !== view || olderRequest === stamp) return;
+  olderRequest = stamp;
+  const button = app.querySelector('[data-action="older"]');
+  button.disabled = true;
+  try {
+    const page = await api('messages?conversation=' + encodeURIComponent(selected.conversation) + '&before=' + oldest);
+    if (stamp !== view) return;
+    hasOlder = page.more;
+    items = [...page.messages, ...items];
+    drawMessages({ added:page.messages, prepend:true });
+    await loadReadTimes(stamp);
+  } catch (failure) {
+    if (stamp === view) note(failure.message);
+  } finally {
+    if (olderRequest === stamp) olderRequest = undefined;
+    button.disabled = false;
+  }
+}
+
 function watchMessageLayout() {
   const panel = app.querySelector('#messages');
+  let previousTop = panel.scrollTop;
   panel.addEventListener('scroll', () => {
+    const top = panel.scrollTop;
+    const towardHistory = top < previousTop;
+    previousTop = top;
     panel.dataset.followLatest = String(atMessageEnd(panel));
+    if (towardHistory && top <= 120) loadOlder();
     acknowledge();
   }, { passive:true });
   messageResizeObserver = new ResizeObserver(() => {
@@ -599,7 +630,7 @@ async function refresh(stamp = view) {
       const filtered = items.filter(message => !removed.has(message.id));
       if (page.messages.length || filtered.length !== items.length) {
         items = [...filtered, ...page.messages];
-        drawMessages();
+        drawMessages({ added:page.messages, removed, keepPosition:!page.messages.length });
       }
       await loadReadTimes(stamp);
       if (stamp !== view) return;
@@ -734,7 +765,7 @@ app.addEventListener('click', event => {
       if (stamp !== view) return;
       app.querySelector('.message-actions')?.close();
       items = items.filter(message => message.id !== id);
-      drawMessages({ prepend:true });
+      drawMessages({ added:[],removed:[id],keepPosition:true });
       await refresh(stamp);
     } else if (command === 'share-location') {
       if (!navigator.geolocation) throw new Error('location_unavailable');
@@ -761,13 +792,7 @@ app.addEventListener('click', event => {
       forgetSession();
       navigate('calc');
     } else if (command === 'older') {
-      if (!items.length) return;
-      const page = await api('messages?conversation=' + encodeURIComponent(selected.conversation) + '&before=' + items[0].cursor);
-      if (stamp !== view) return;
-      items = [...page.messages, ...items];
-      hasOlder = page.more;
-      drawMessages({ prepend:true });
-      await loadReadTimes(stamp);
+      await loadOlder(stamp);
     } else if (command === 'test-push') {
       await api('push', { test:true });
       if (stamp === view) {

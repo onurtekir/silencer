@@ -1,4 +1,4 @@
-const CACHE = 'calc-pro-v030-chat-attachments';
+const CACHE = 'calc-pro-v030-history-scroll';
 const shell = ['/', '/style.css', '/app.js', '/calculator.js', '/i18n.js', '/photos.js', '/admin.js', '/diary.js', '/manifest.json',
   '/calc-icon-180.png', '/calc-icon-192.png', '/calc-icon-512.png', '/calc-icon-maskable-512.png'];
 
