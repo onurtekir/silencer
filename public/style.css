@@ -154,8 +154,5 @@ summary { cursor:pointer; }
 #attachment-menu { position:absolute; bottom:calc(100% + 10px); left:0; display:grid; width:min(240px,80vw);
   padding:7px; gap:6px; z-index:5; background:#1c2938; border:1px solid #39516b; border-radius:12px; box-shadow:0 8px 25px #0008; }
 #attachment-menu[hidden], .voice-dialog [hidden] { display:none; }
-.attachment-picker { position:relative; margin:0; padding:12px; min-height:44px; background:#252d39; border-radius:10px; }
-.attachment-picker input { position:absolute; inset:0; opacity:0; cursor:pointer; }
-.attachment-picker:focus-within { outline:2px solid #39ef9e; }
 #app:is([data-privacy-lock],[data-privacy-cover]) { visibility:hidden; }
-#attachment-menu > button, .attachment-picker { display:grid; place-items:center; text-align:center; }
+#attachment-menu > button { display:grid; place-items:center; text-align:center; }

@@ -16,7 +16,7 @@ async function decodePhoto(file) {
   }
 }
 
-export async function sendPhoto(file, conversation) {
+export async function sendPhoto(file, conversation, sender) {
   if (!file || file.size > 32 * 1024 * 1024) throw new Error('photo_format');
   const { image, width, height, release } = await decodePhoto(file);
   const canvas = document.createElement('canvas');
@@ -34,7 +34,8 @@ export async function sendPhoto(file, conversation) {
   if (!blob || blob.size > 768 * 1024) throw new Error('photo_format');
   let response;
   try {
-    response = await fetch('/api/photo?conversation=' + encodeURIComponent(conversation) + '&id=' + crypto.randomUUID(), {
+    const query = new URLSearchParams({ conversation,id:crypto.randomUUID(),sender });
+    response = await fetch('/api/photo?' + query, {
       method:'POST', headers:{ 'Content-Type':'image/jpeg' }, body:blob, cache:'no-store'
     });
   } catch { throw new Error('network'); }

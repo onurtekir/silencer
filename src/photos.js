@@ -71,6 +71,8 @@ export async function photoRoute({ q, db, env, request, url, me, peerAccess, jso
     }
     return new Response(bytes,{headers});
   }
+  const sender = url.searchParams.get('sender');
+  if (sender !== null && sender !== me) return error('auth',403);
   const conversation = url.searchParams.get('conversation');
   const mime = request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
   if (!conversation || !/^[a-zA-Z0-9_:-]{3,201}$/.test(conversation) ||

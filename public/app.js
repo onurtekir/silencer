@@ -493,12 +493,16 @@ function render() {
         <input name="text" aria-label="${t('write')}" placeholder="${t('write')}" autocomplete="off" maxlength="4000" required>
         ${iconButton('send','send','type="submit"')}</form>
       <div class="attachments">${iconButton('attach','attachments','type="button" data-action="attachments" aria-expanded="false" aria-controls="attachment-menu"')}
-      <div id="attachment-menu" hidden><label class="attachment-picker">${t('gallery')}<input type="file" accept="image/*" data-photo></label>
-        <label class="attachment-picker">${t('camera')}<input type="file" accept="image/*" capture="environment" data-photo></label>
+      <div id="attachment-menu" hidden>${action('pick-gallery','gallery')}
+        ${action('pick-camera','camera')}
         ${action('share-location','location_send')}${action('record-voice','voice')}</div></div></div>${status()}`;
     drawMessages();
     drawChatState();
     watchMessageLayout();
+    if (photoFailure?.sender === account.id && photoFailure.conversation === selected.conversation) {
+      note(photoFailure.error);
+      photoFailure = null;
+    }
   } else if (screen === 'settings') {
     app.innerHTML = header(t('settings'),account ? 'inbox' : 'auth') + (account ? `<div class="profile-card">${avatar(account.username)}<span><strong>${esc(account.displayName || account.username)}</strong>
       <small>${esc(account.username)}</small></span></div>` : '') +
@@ -762,6 +766,10 @@ app.addEventListener('click', event => {
     button.setAttribute('aria-expanded',String(!menu.hidden));
     return;
   }
+  if (command === 'pick-gallery' || command === 'pick-camera') {
+    if (account && selected) openPhotoPicker(command === 'pick-camera');
+    return;
+  }
   if (command === 'message-search') { openMessageSearch(); return; }
   if (!command) return;
   if (command === 'reload') { location.reload(); return; }
@@ -941,17 +949,40 @@ app.addEventListener('click', event => { if (!event.target.closest('.attachments
     const menu = app.querySelector('#attachment-menu');
     if (menu && !menu.hidden) { menu.hidden=true; app.querySelector('[data-action="attachments"]').setAttribute('aria-expanded','false'); }
   } });
-app.addEventListener('change', event => {
-  if (!event.target.matches('[data-photo]')) return;
-  const menu = app.querySelector('#attachment-menu');
-  if (menu && !menu.hidden) app.querySelector('[data-action="attachments"]').click();
-  const file = event.target.files[0];
-  event.target.value = '';
-  if (!file || screen !== 'chat') return;
-  perform(async stamp => {
-    await sendPhoto(file, selected.conversation);
-    if (stamp === view) await refresh(stamp);
-  });
+// The system camera can hide the page and cause the chat DOM to be destroyed.
+const photoPicker = document.createElement('input');
+photoPicker.type = 'file';
+photoPicker.accept = 'image/*';
+photoPicker.hidden = true;
+document.body.append(photoPicker);
+let pendingPhoto, photoFailure;
+
+function openPhotoPicker(camera) {
+  photoPicker.value = '';
+  if (camera) photoPicker.setAttribute('capture','environment');
+  else photoPicker.removeAttribute('capture');
+  pendingPhoto = { conversation:selected.conversation, sender:account.id };
+  app.querySelector('[data-action="attachments"]').click();
+  photoPicker.click();
+}
+
+photoPicker.addEventListener('cancel',() => { pendingPhoto = null; });
+photoPicker.addEventListener('change',async () => {
+  const file = photoPicker.files[0];
+  const target = pendingPhoto;
+  pendingPhoto = null;
+  photoPicker.value = '';
+  if (!file || !target) return;
+  const currentChat = () => screen === 'chat' && account?.id === target.sender &&
+    selected?.conversation === target.conversation;
+  try {
+    await sendPhoto(file,target.conversation,target.sender);
+  } catch (failure) {
+    if (currentChat()) note(failure.message);
+    else photoFailure = { ...target, error:failure.message };
+    return;
+  }
+  if (currentChat()) refresh().catch(() => schedule());
 });
 
 const keyboardKeys = { Enter:'=', Escape:'AC', Backspace:'⌫', '*':'×', '/':'÷', '-':'−' };
