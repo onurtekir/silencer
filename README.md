@@ -9,7 +9,7 @@ Calc Pro, kurulabilir bir bilimsel hesap makinesi ve bire bir mesajlaşma uygula
 - Mesaja basılı tutmak, sağ tıklamak veya odaktayken Enter’a basmak silme seçeneklerini açar. **Benden sil** mesajı yalnızca kendi hesabınızda gizler. Kendi gönderdiğiniz bir mesajı **Herkesten sil** ile iki taraftan silebilirsiniz.
 - `0+1=` tarihli, başlıklı notlar oluşturabileceğiniz günlüğü açar. Notlar bu tarayıcı profilinde veya PWA kurulumunda saklanır. Notları düzenleyebilir ve silebilirsiniz.
 - Sohbet açıldığında en yeni 50 mesaj yüklenir. Listenin başına doğru kaydırdıkça önceki 50 mesaj sunucudan alınır ve okuma konumu korunur. Mesaj araması tüm metin geçmişini sunucuda tarar. Sohbetler yeni mesaj geldiğinde son mesaja kayar. Tek tik gönderildi, çift tik ulaştı, renkli çift tik okundu anlamına gelir. Okunma zamanı varsa cihazın saat diliminde 24 saat biçiminde gösterilir.
-- Sohbette ataç düğmesinden kamera, galeri, konum veya sesli mesaj seçilebilir. Ses kaydı en fazla 45 saniyedir ve gönderilmeden önce dinlenebilir. Fotoğraf ve ses dosyaları D1’de AES-256-GCM ile şifrelenir. Sohbet geçmişi sunucudan alınır. iOS’ta kaydetme ekranındaki görsele basılı tutarak Fotoğraflar’a ekleyebilirsiniz. Diğer tarayıcılarda kaydetme JPEG indirmesini başlatır.
+- Sohbette ataç düğmesinden kamera, galeri, konum veya sesli mesaj seçilebilir. Ses kaydı en fazla 2 dakikadır (1,25 MiB sınırıyla) ve gönderilmeden önce dinlenebilir. Fotoğraf ve ses dosyaları D1’de AES-256-GCM ile şifrelenir. Sohbet geçmişi sunucudan alınır. iOS’ta kaydetme ekranındaki görsele basılı tutarak Fotoğraflar’a ekleyebilirsiniz. Diğer tarayıcılarda kaydetme JPEG indirmesini başlatır.
 - iOS ve iPadOS 16.4 veya üstünde bildirimleri kullanmak için uygulamayı Ana Ekran’a ekleyip oradan açın. **Test bildirimi** arka plana geçmek için altı saniye verir. Bildirimde yalnızca Calc Pro başlığı yer alır. Sağlayıcı geçici hata verirse zamanlanmış Worker tekrar dener.
 
 ## Yönetim
@@ -51,3 +51,5 @@ Bu güncellemeyi dağıtmadan önce mevcut üretim D1 veritabanına güncel `sch
 ## Alan adı
 
 Mevcut adres `silencer.onurtekir.workers.dev`. Cloudflare’da yalnızca bu uygulamaya özel bir alan adı bağlanabilir. `workers.dev` hesabının alt alan adını değiştirmek ise o hesaptaki diğer Worker adreslerini de etkiler. Yeni adres farklı bir tarayıcı kaynağı olduğundan kullanıcıların yeniden giriş yapması ve bildirimlere yeniden izin vermesi gerekir. Cihazda saklanan günlük notları eski adreste kalır.
+
+Android geri tuşu açık uygulamanın gezinme geçmişini kullanır. Uygulama gizlendiğinde sohbet ve yönetim ekranları bellekten ve görünümden temizlenir. Konumlar Android’de sistem harita işleyicisine, iOS’ta Apple Haritalar bağlantısına açılır.

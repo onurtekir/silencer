@@ -140,7 +140,7 @@ export function openVoiceRecorder(container, { t, esc, conversation, onSent }) {
       if (cancelled) return;
       stop.hidden = true;
       blob = new Blob(chunks,{type:mime});
-      if (!blob.size || blob.size>768*1024) { status.textContent=t('audio_format'); return; }
+      if (!blob.size || blob.size>1280*1024) { status.textContent=t('audio_format'); return; }
       preview = URL.createObjectURL(blob);
       const audio = dialog.querySelector('audio');
       audio.src = preview;
@@ -150,7 +150,7 @@ export function openVoiceRecorder(container, { t, esc, conversation, onSent }) {
     recorder.start();
     stop.disabled = false;
     status.textContent = t('audio_recording');
-    timer = setTimeout(() => stop.click(),45000);
+    timer = setTimeout(() => stop.click(),120000);
   }).catch(failure => {
     release();
     if (!cancelled) status.textContent = t(failure.name === 'NotAllowedError' ? 'audio_permission' : 'audio_unavailable');

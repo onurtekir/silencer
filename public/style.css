@@ -157,3 +157,5 @@ summary { cursor:pointer; }
 .attachment-picker { position:relative; margin:0; padding:12px; min-height:44px; background:#252d39; border-radius:10px; }
 .attachment-picker input { position:absolute; inset:0; opacity:0; cursor:pointer; }
 .attachment-picker:focus-within { outline:2px solid #39ef9e; }
+#app:is([data-privacy-lock],[data-privacy-cover]) { visibility:hidden; }
+#attachment-menu > button, .attachment-picker { display:grid; place-items:center; text-align:center; }

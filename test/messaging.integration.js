@@ -237,7 +237,8 @@ test('display name, location and encrypted voice attachment permissions', async 
   await alice('messages',point);
   const id=crypto.randomUUID();
   const audio='audio?id='+id;
-  const payload=Buffer.from([26,69,223,163,10,20,30,40]);
+  const payload=Buffer.alloc(900*1024);
+  payload.set([26,69,223,163,10,20,30,40]);
   await alice(audio+'&conversation='+encodeURIComponent(conversation),payload,201,origin,{'Content-Type':'audio/webm'});
   assert.deepEqual(await bob(audio),payload);
   assert.deepEqual(await bob(audio,undefined,206,origin,{Range:'bytes=0-1'}),payload.subarray(0,2));

@@ -1,4 +1,3 @@
-const maxBytes = 768 * 1024;
 const encode = new TextEncoder();
 async function photoKey(env) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(env.PHOTO_KEY || '')) return null;
@@ -12,6 +11,7 @@ export const messageExtras = `EXISTS(SELECT 1 FROM message_audio WHERE message_i
 const audioTypes = ['audio/webm','audio/mp4','audio/ogg'];
 
 async function readMedia(request, mime) {
+  const maxBytes = (mime === 'image/jpeg' ? 768 : 1280) * 1024;
   const reader = request.body?.getReader();
   if (!reader) return null;
   const buffer = new Uint8Array(maxBytes);

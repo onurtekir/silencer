@@ -25,7 +25,7 @@ let adminUser, adminThread, adminData = { rows:[] }, chatState = {};
 let messageResizeObserver, closeVoice, olderRequest;
 let readRanges = [], readRangeKey = '';
 let acknowledged = { delivered:0, read:0 }, receiving = false;
-let lastTyping = 0, pickingPhoto = false;
+let lastTyping = 0;
 let busy = false, pendingSend = null, registration;
 
 const goButton = (target, label) => `<button type="button" data-go="${target}">${t(label)}</button>`;
@@ -161,8 +161,14 @@ function messageMarkup(message, admin = false, preview = false) {
     src="/api/${admin ? 'admin-audio' : 'audio'}?id=${encodeURIComponent(message.id)}"></audio>`;
   if (message.latitude != null && message.longitude != null) {
     const lat = Number(message.latitude).toFixed(6), lon = Number(message.longitude).toFixed(6);
-    return `<a class="message-location" href="https://www.openstreetmap.org/?mlat=${lat}&amp;mlon=${lon}#map=16/${lat}/${lon}"
-      target="_blank" rel="noopener noreferrer">${t('location')} · ${lat}, ${lon}</a>`;
+    const coordinates = lat + ',' + lon;
+    const webMap = 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=16/' + lat + '/' + lon;
+    const apple = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+    const map = /Android/i.test(navigator.userAgent) ? 'geo:' + coordinates + '?q=' + coordinates :
+      apple ? 'https://maps.apple.com/?ll=' + coordinates + '&q=' + coordinates : webMap;
+    return `<a class="message-location" href="${esc(map)}" ${map === webMap ? 'target="_blank"' : ''}
+      rel="noopener noreferrer">${t('location')} · ${lat}, ${lon}</a>`;
   }
   return `<span class="message-text">${esc(message.text)}</span>`;
 }
@@ -543,10 +549,40 @@ function forgetSession() {
   account = contacts = selected = push = pendingSend = null;
   items = [];
   adminData = { rows:[] }; adminUser = adminThread = null;
-  chatState = {}; lastTyping = 0; pickingPhoto = false;
+  chatState = {}; lastTyping = 0;
 }
 
-async function navigate(destination) {
+const navigation = new Map();
+const navigationScope = crypto.randomUUID();
+let navigationId = 0;
+let activeNavigation;
+function recordNavigation(destination, replace = false) {
+  const current = navigation.get(activeNavigation);
+  const id = replace && current ? activeNavigation : ++navigationId;
+  const parent = replace ? current?.parent : activeNavigation;
+  navigation.set(id,{ destination,parent,selected:destination === 'chat' ? selected : null,
+    adminUser:destination === 'admin-user' || destination === 'admin-thread' ? adminUser : null,
+    adminThread:destination === 'admin-thread' ? adminThread : null });
+  activeNavigation = id;
+  window.history[replace ? 'replaceState' : 'pushState']({ calcNavigation:id, navigationScope },'');
+}
+
+function resetChat(peer) {
+  selected = peer;
+  items = []; hasOlder = false; pendingSend = null; chatState = {}; lastTyping = 0;
+  acknowledged = { delivered:0, read:0 };
+  readRanges = []; readRangeKey = '';
+}
+
+async function navigate(destination, { fromHistory = false, replace = false } = {}) {
+  if (document.hidden && destination !== 'calc') return;
+  if (destination === 'calc') {
+    navigation.clear();
+    activeNavigation = undefined;
+    recordNavigation('calc',true);
+  } else if (!fromHistory) {
+    recordNavigation(destination,replace || destination === screen);
+  }
   const stamp = ++view;
   clearTimeout(pollingTimer);
   if (destination === 'calc' || destination === 'diary') forgetSession();
@@ -578,11 +614,11 @@ async function navigate(destination) {
   } catch (failure) {
     if (stamp !== view) return;
     if (failure.message === 'admin_auth') {
-      navigate('admin-login');
+      navigate('admin-login',{replace:true});
     } else if (failure.message === 'auth') {
       const showNotice = Boolean(account);
       forgetSession();
-      navigate('auth');
+      navigate('auth',{replace:true});
       if (showNotice) note('auth');
     } else {
       note(failure.message);
@@ -697,9 +733,9 @@ async function perform(operation, element) {
     if (stamp === view) {
       if (failure.message === 'auth') {
         forgetSession();
-        navigate('auth');
+        navigate('auth',{replace:true});
       }
-      if (failure.message === 'admin_auth') navigate('admin-login');
+      if (failure.message === 'admin_auth') navigate('admin-login',{replace:true});
       note(failure.message);
     }
   } finally {
@@ -712,7 +748,13 @@ app.addEventListener('click', event => {
   const button = event.target.closest('button[type="button"], button[data-key]');
   if (!button) return;
   if (button.dataset.key) { press(button.dataset.key); return; }
-  if (button.dataset.go) { navigate(button.dataset.go); return; }
+  if (button.dataset.go) {
+    const frame = navigation.get(activeNavigation);
+    if (button.dataset.go !== 'calc' && frame && navigation.get(frame.parent)?.destination === button.dataset.go) {
+      window.history.back();
+    } else navigate(button.dataset.go);
+    return;
+  }
   const { action: command, id } = button.dataset;
   if (command === 'attachments') {
     const menu = app.querySelector('#attachment-menu');
@@ -731,11 +773,9 @@ app.addEventListener('click', event => {
   if (command === 'clear') { history = []; render(); return; }
   if (command === 'register' || command === 'login') { authMode = command; render(); return; }
   if (command === 'chat') {
-    selected = contacts.connections.find(peer => peer.id === id);
-    if (!selected) return;
-    items = []; hasOlder = false; pendingSend = null; chatState = {}; lastTyping = 0;
-    acknowledged = { delivered:0, read:0 };
-    readRanges = []; readRangeKey = '';
+    const peer = contacts.connections.find(peer => peer.id === id);
+    if (!peer) return;
+    resetChat(peer);
     navigate('chat');
     return;
   }
@@ -822,7 +862,7 @@ app.addEventListener('submit', event => {
   perform(async stamp => {
     if (form.id === 'admin-login') {
       await api('admin-login', fields);
-      if (stamp === view) await navigate('admin');
+      if (stamp === view) await navigate('admin',{replace:true});
     } else if (form.id === 'admin-search') {
       await loadAdmin('admin',stamp,undefined,fields.query.trim());
     } else if (form.id === 'mute') {
@@ -850,7 +890,7 @@ app.addEventListener('submit', event => {
       try { localStorage.setItem('calc-pro-account-seen','1'); } catch {}
       restoredAccount = null;
       restorePush(user.id);
-      navigate('inbox');
+      navigate('inbox',{replace:true});
     } else if (form.id === 'directory-search') {
       const value = await api('search?q=' + encodeURIComponent(fields.username.trim()));
       if (stamp !== view) return;
@@ -897,15 +937,12 @@ app.addEventListener('input', event => {
   api('typing', { conversation:selected.conversation, active }).catch(() => {});
 });
 
-app.addEventListener('click', event => { if (event.target.matches('[data-photo]')) pickingPhoto = true;
-  else if (!event.target.closest('.attachments')) {
+app.addEventListener('click', event => { if (!event.target.closest('.attachments')) {
     const menu = app.querySelector('#attachment-menu');
     if (menu && !menu.hidden) { menu.hidden=true; app.querySelector('[data-action="attachments"]').setAttribute('aria-expanded','false'); }
   } });
-app.addEventListener('cancel', event => { if (event.target.matches('[data-photo]')) pickingPhoto = false; }, true);
 app.addEventListener('change', event => {
   if (!event.target.matches('[data-photo]')) return;
-  pickingPhoto = false;
   const menu = app.querySelector('#attachment-menu');
   if (menu && !menu.hidden) app.querySelector('[data-action="attachments"]').click();
   const file = event.target.files[0];
@@ -930,16 +967,51 @@ function syncViewport() {
 }
 window.addEventListener('resize', syncViewport);
 window.visualViewport?.addEventListener('resize', syncViewport);
-window.addEventListener('pageshow', event => { if (event.persisted) navigate('calc'); });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    clearTimeout(pollingTimer);
-    if (!busy && !pickingPhoto && !app.querySelector('.voice-dialog[open]') && screen !== 'calc' && screen !== 'history' && screen !== 'diary') navigate('calc');
-  } else {
+function lockScreen() {
+  app.dataset.privacyLock = 'true';
+  view++;
+  clearTimeout(pollingTimer);
+  navigation.clear();
+  activeNavigation = undefined;
+  recordNavigation('calc',true);
+  forgetSession();
+  screen = 'calc';
+  expression = '';
+  result = '0';
+  render();
+}
+
+window.addEventListener('popstate',event => {
+  if (document.hidden || app.dataset.privacyLock) return;
+  const frame = event.state?.navigationScope === navigationScope && navigation.get(event.state.calcNavigation);
+  if (!frame || frame.destination === 'calc') { navigate('calc'); return; }
+  if (frame.destination === 'chat' && (!account || !frame.selected)) { navigate('calc'); return; }
+  activeNavigation = event.state.calcNavigation;
+  if (frame.destination === 'chat') resetChat(frame.selected);
+  if (frame.adminUser) adminUser = frame.adminUser;
+  if (frame.adminThread) adminThread = frame.adminThread;
+  navigate(frame.destination,{fromHistory:true});
+});
+const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+if (mobile) {
+  window.addEventListener('blur',() => { app.dataset.privacyCover = 'true'; });
+  window.addEventListener('focus',() => { if (!document.hidden) delete app.dataset.privacyCover; });
+}
+window.addEventListener('pagehide',lockScreen);
+window.addEventListener('pageshow',event => {
+  if (event.persisted) lockScreen();
+  if (!document.hidden) delete app.dataset.privacyLock;
+});
+document.addEventListener('visibilitychange',() => {
+  if (document.hidden) lockScreen();
+  else {
+    delete app.dataset.privacyLock;
+    delete app.dataset.privacyCover;
     registration?.then(worker => worker?.update()).catch(() => {});
-    schedule();
   }
 });
+recordNavigation('calc',true);
 render();
 syncViewport();
 document.querySelector('#startup')?.remove();
